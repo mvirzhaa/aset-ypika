@@ -7,6 +7,7 @@ const L = require('../services/lainnya');
 const { qrSvg } = require('../core/qr');
 const { HttpError } = require('../core/http');
 const U = require('./_util');
+const { daftar } = require('../core/daftar');
 const { h, raw, num, rp, tgl, select, input, field, form, button, badge, today, esc } = require('../core/html');
 
 /* Label ukuran sebenarnya (desain 6 x 3 cm, diskalakan untuk 8 x 4 dan 4 x 2 cm) */
@@ -26,12 +27,21 @@ module.exports = (r) => {
   r.get('/mutasi', async ctx => {
     const p = []; const sa = U.scopeCond(ctx, 'ua.kode', p); const st = U.scopeCond(ctx, 'ut.kode', p);
     let w = `(${sa} OR ${st})`;
+    const STAT = [['', 'Semua status'], ['diajukan', 'Menunggu persetujuan unit asal'], ['disetujui', 'Menunggu konfirmasi unit tujuan'], ['dikonfirmasi', 'Selesai'], ['ditolak', 'Ditolak']];
     if (ctx.query.status) { p.push(ctx.query.status); w += ` AND m.status = $${p.length}`; }
-    const rows = await db.all(`SELECT m.*, a.nama, ua.kode asal, ua.nama asal_nama, ut.kode tujuan, ut.nama tujuan_nama, pg.nama_lengkap pengaju FROM mutasi_aset m JOIN aset a ON a.id=m.aset_id JOIN unit_kerja ua ON ua.id=m.unit_asal_id JOIN unit_kerja ut ON ut.id=m.unit_tujuan_id JOIN pengguna pg ON pg.id=m.pengaju_id WHERE ${w} ORDER BY m.tanggal_ajuan DESC`, p);
-    ctx.page('Mutasi antar unit', h`<form class="filters">${select('status', [['', 'Semua status'], ['diajukan', 'Menunggu persetujuan unit asal'], ['disetujui', 'Menunggu konfirmasi unit tujuan'], ['dikonfirmasi', 'Selesai'], ['ditolak', 'Ditolak']], ctx.query.status)}<button class="btn">Saring</button></form>
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Mutasi Aset antar Unit', sub: [ctx.query.status ? 'Status: ' + (STAT.find(x => x[0] === ctx.query.status) || [, ctx.query.status])[1] : 'Semua status'], nomor: true, kosong: 'Belum ada mutasi.',
+      sql: `SELECT m.id, m.nomor, m.tanggal_ajuan, m.aset_id, m.nomor_lama, m.nomor_baru, m.status, a.nama, ua.kode asal, ua.nama asal_nama, ut.kode tujuan, ut.nama tujuan_nama, pg.nama_lengkap pengaju FROM mutasi_aset m JOIN aset a ON a.id=m.aset_id JOIN unit_kerja ua ON ua.id=m.unit_asal_id JOIN unit_kerja ut ON ut.id=m.unit_tujuan_id JOIN pengguna pg ON pg.id=m.pengaju_id WHERE ${w}`,
+      params: p, urut: 'tanggal_ajuan DESC, nomor DESC',
+      kolom: [{ t: 'Nomor', k: 'nomor', f: m => h`<a href="/mutasi/${m.id}">${m.nomor}</a>` }, { t: 'Tanggal', k: 'tanggal_ajuan', tgl: true },
+        { t: 'Aset', k: 'nomor_lama', f: m => h`<a href="/aset/${m.aset_id}" class="mono">${m.nomor_lama}</a> ${m.nama}`, x: m => `${m.nomor_lama} ${m.nama}` },
+        { t: 'Asal', k: 'asal', x: m => `${m.asal} ${m.asal_nama}` }, { t: 'Tujuan', k: 'tujuan', f: m => `${m.tujuan} ${m.tujuan_nama}`, x: m => `${m.tujuan} ${m.tujuan_nama}` },
+        { t: 'Nomor baru', k: 'nomor_baru', cls: 'mono' }, { t: 'Pengaju', k: 'pengaju' }, { t: 'Status', k: 'status', f: m => badge(m.status), x: m => m.status }],
+    });
+    if (!tabel) return;
+    ctx.page('Mutasi antar unit', h`<form class="filters">${select('status', STAT, ctx.query.status)}<button class="btn">Saring</button></form>
       <p class="muted">Pengajuan dilakukan dari halaman aset (tombol "Ajukan mutasi"). Alur: unit pemakai/pengelola mengajukan, pimpinan unit asal (A5) menyetujui, pengelola unit tujuan (A7) mengonfirmasi serah terima; nomor aset berubah mengikuti lokasi tujuan dan label lama ditarik.</p>
-      ${U.h`<table class="data"><thead><tr><th>Nomor</th><th>Tanggal</th><th>Aset</th><th>Asal</th><th>Tujuan</th><th>Nomor baru</th><th>Pengaju</th><th>Status</th></tr></thead><tbody>
-      ${rows.map(m => h`<tr><td><a href="/mutasi/${m.id}">${m.nomor}</a></td><td>${tgl(m.tanggal_ajuan)}</td><td><a href="/aset/${m.aset_id}" class="mono">${m.nomor_lama}</a> ${m.nama}</td><td>${m.asal}</td><td>${m.tujuan} ${m.tujuan_nama}</td><td class="mono">${m.nomor_baru || ''}</td><td>${m.pengaju}</td><td>${badge(m.status)}</td></tr>`)}</tbody></table>`}`);
+      ${tabel}`);
   });
   r.get('/mutasi/:id', async ctx => {
     const m = await db.one(`SELECT m.*, a.nama, ua.kode asal, ua.nama asal_nama, ut.kode tujuan, ut.nama tujuan_nama, p1.nama_lengkap pengaju, p2.nama_lengkap penyetuju, p3.nama_lengkap penerima, ra.nama r_asal, rt.nama r_tujuan
@@ -73,13 +83,21 @@ module.exports = (r) => {
 
   /* ------------------------------------------------ koreksi nilai */
   r.get('/koreksi', async ctx => {
-    const p = []; const sc = U.scopeCond(ctx, 'u.kode', p);
-    const rows = await db.all(`SELECT k.*, a.nomor_aset, a.nama, u.kode unit_kode, p1.nama_lengkap pengaju, p2.nama_lengkap penyetuju FROM koreksi_nilai k JOIN aset a ON a.id=k.aset_id JOIN unit_kerja u ON u.id=a.lokasi_id JOIN pengguna p1 ON p1.id=k.pengaju_id LEFT JOIN pengguna p2 ON p2.id=k.penyetuju_id WHERE ${sc} ORDER BY k.status = 'diajukan' DESC, k.tanggal DESC`, p);
+    const p = []; let sc = U.scopeCond(ctx, 'u.kode', p);
+    if (ctx.query.status) { p.push(ctx.query.status); sc += ` AND k.status = $${p.length}`; }
     const bisa = ctx.user.has('A10', 'A16');
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Koreksi Nilai Aset', sub: [ctx.query.status ? 'Status: ' + ctx.query.status : 'Semua status'], nomor: true, kosong: 'Belum ada koreksi nilai.', jumlah: ['nilai_bertanda'],
+      sql: `SELECT k.id, k.tanggal, k.aset_id, k.arah, k.nilai, CASE WHEN k.arah='kurang' THEN -k.nilai ELSE k.nilai END nilai_bertanda, k.alasan, k.status, a.nomor_aset, a.nama, u.kode unit_kode, p1.nama_lengkap pengaju, p2.nama_lengkap penyetuju
+        FROM koreksi_nilai k JOIN aset a ON a.id=k.aset_id JOIN unit_kerja u ON u.id=a.lokasi_id JOIN pengguna p1 ON p1.id=k.pengaju_id LEFT JOIN pengguna p2 ON p2.id=k.penyetuju_id WHERE ${sc}`,
+      params: p, urut: "status = 'diajukan' DESC, tanggal DESC",
+      kolom: [{ t: 'Tanggal', k: 'tanggal', tgl: true }, { t: 'Aset', k: 'nomor_aset', f: k => h`<a href="/aset/${k.aset_id}" class="mono">${k.nomor_aset}</a> ${k.nama}`, x: k => `${k.nomor_aset} ${k.nama}` }, { t: 'Unit', k: 'unit_kode' }, { t: 'Arah', k: 'arah' },
+        { t: 'Nilai (Rp)', k: 'nilai_bertanda', uang: true }, { t: 'Alasan', k: 'alasan' }, { t: 'Pengaju', k: 'pengaju' }, { t: 'Status', k: 'status', f: k => h`${badge(k.status)} ${k.penyetuju || ''}`, x: k => k.status + (k.penyetuju ? ' (' + k.penyetuju + ')' : '') },
+        { t: '', ekspor: false, f: k => (k.status === 'diajukan' && bisa ? form(ctx, `/koreksi/${k.id}`, h`${input('catatan', '', 'placeholder="catatan"')}<button class="btn sm primary" name="keputusan" value="setuju">Setujui</button><button class="btn sm danger" name="keputusan" value="tolak">Tolak</button>`, { cls: 'inline' }) : '') }],
+    });
+    if (!tabel) return;
     ctx.page('Koreksi nilai aset', h`<p class="muted">Koreksi menambah masuk Catatan B.3 dan koreksi mengurangi masuk Catatan C.c pada laporan semester/tahunan; jurnal J-23. Pengajuan dari halaman aset oleh Pengelola Aset Tetap; persetujuan oleh Unit Akuntansi Keuangan (pengaju tidak boleh menyetujui sendiri).</p>
-      ${U.h`<table class="data"><thead><tr><th>Tanggal</th><th>Aset</th><th>Unit</th><th>Arah</th><th class="r">Nilai</th><th>Alasan</th><th>Pengaju</th><th>Status</th><th></th></tr></thead><tbody>
-      ${rows.map(k => h`<tr><td>${tgl(k.tanggal)}</td><td><a href="/aset/${k.aset_id}" class="mono">${k.nomor_aset}</a> ${k.nama}</td><td>${k.unit_kode}</td><td>${k.arah}</td><td class="r">${rp(k.nilai)}</td><td>${k.alasan}</td><td>${k.pengaju}</td><td>${badge(k.status)} ${k.penyetuju || ''}</td>
-        <td>${k.status === 'diajukan' && bisa ? form(ctx, `/koreksi/${k.id}`, h`${input('catatan', '', 'placeholder="catatan"')}<button class="btn sm primary" name="keputusan" value="setuju">Setujui</button><button class="btn sm danger" name="keputusan" value="tolak">Tolak</button>`, { cls: 'inline' }) : ''}</td></tr>`)}</tbody></table>`}`);
+      <form class="filters">${select('status', [['', 'Semua status'], ['diajukan', 'Diajukan'], ['disetujui', 'Disetujui'], ['ditolak', 'Ditolak']], ctx.query.status)}<button class="btn">Saring</button></form>${tabel}`);
   });
   r.post('/koreksi/:id', async ctx => {
     await db.tx(t => A.putuskanKoreksi(t, ctx.who(), ctx.params.id, ctx.body.keputusan === 'setuju', ctx.body.catatan));
@@ -89,18 +107,27 @@ module.exports = (r) => {
   /* ------------------------------------------------ label */
   r.get('/label', async ctx => {
     const q = ctx.query; const p = []; let w = U.scopeCond(ctx, 'u.kode', p);
+    const STAT = [['', 'Semua label aktif'], ['belum', 'Belum terpasang'], ['belum_cetak', 'Belum dicetak'], ['tercetak', 'Tercetak'], ['terpasang', 'Terpasang'], ['nonaktif', 'Nonaktif'], ['rusak', 'Rusak'], ['hilang', 'Hilang']];
     if (q.status === 'belum') w += " AND l.status IN ('belum_cetak','tercetak')"; else if (q.status) { p.push(q.status); w += ` AND l.status = $${p.length}`; } else w += " AND l.status <> 'nonaktif'";
     if (q.unit) { p.push(q.unit); w += ` AND u.kode = $${p.length}`; }
-    const rows = await db.all(`SELECT l.*, a.nama, u.kode unit_kode, t.nama templat, r.kode_ruangan FROM label_aset l JOIN aset a ON a.id=l.aset_id JOIN unit_kerja u ON u.id=a.lokasi_id JOIN templat_label t ON t.id=l.templat_id LEFT JOIN ruangan r ON r.id=a.ruangan_id WHERE ${w} ORDER BY l.status, u.kode, l.nomor_aset LIMIT 500`, p);
     const units = (await U.subUnitOptions(ctx, U.ALL)); const c = await ref.load();
-    ctx.page('Label aset', h`<form class="filters" method="get">${select('status', [['', 'Semua label aktif'], ['belum', 'Belum terpasang'], ['belum_cetak', 'Belum dicetak'], ['tercetak', 'Tercetak'], ['terpasang', 'Terpasang'], ['nonaktif', 'Nonaktif'], ['rusak', 'Rusak'], ['hilang', 'Hilang']], q.status)}
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Label Aset', sub: [`Status: ${(STAT.find(x => x[0] === (q.status || '')) || [, q.status])[1]}`, q.unit ? 'Sub unit: ' + q.unit : ''], per: 50, kosong: 'Tidak ada label.',
+      sql: `SELECT l.id, l.aset_id, l.nomor_aset, l.versi, l.status, l.alasan_nonaktif, a.nama, u.kode unit_kode, t.nama templat, r.kode_ruangan FROM label_aset l JOIN aset a ON a.id=l.aset_id JOIN unit_kerja u ON u.id=a.lokasi_id JOIN templat_label t ON t.id=l.templat_id LEFT JOIN ruangan r ON r.id=a.ruangan_id WHERE ${w}`,
+      params: p, urut: 'status, unit_kode, nomor_aset', nomor: true,
+      kolom: [{ t: raw('<input type="checkbox" title="Pilih semua di halaman ini" onclick="document.querySelectorAll(\'.pil\').forEach(x=>x.checked=this.checked)">'), ekspor: false, f: l => (['belum_cetak', 'tercetak', 'terpasang'].includes(l.status) ? raw(`<input type="checkbox" class="pil" name="id" value="${esc(l.id)}">`) : '') },
+        { t: 'Nomor aset', k: 'nomor_aset', f: l => h`<a class="mono" href="/aset/${l.aset_id}">${l.nomor_aset}</a>` }, { t: 'Nama', k: 'nama' }, { t: 'Unit', k: 'unit_kode' }, { t: 'Ruangan', k: 'kode_ruangan' }, { t: 'Versi', k: 'versi', f: l => 'v' + l.versi, x: l => 'v' + l.versi }, { t: 'Templat', k: 'templat' },
+        { t: 'Status', k: 'status', f: l => h`${badge(l.status)} ${l.alasan_nonaktif || ''}`, x: l => String(l.status).replace(/_/g, ' ') + (l.alasan_nonaktif ? ' ' + l.alasan_nonaktif : '') },
+        { t: '', ekspor: false, f: l => (l.status === 'tercetak' || l.status === 'belum_cetak' ? raw(`<button class="btn sm" formmethod="post" formaction="/label/${esc(l.id)}/status" name="status" value="terpasang">Terpasang</button>`) : '') }],
+      bungkus: tbl => h`<form method="get" action="/label/cetak" target="_blank" class="frm">
+        <p><button class="btn primary">Cetak label terpilih</button> &nbsp; Ukuran: ${select('ukuran', [['', 'Sesuai templat'], ['1', 'Besar 8x4'], ['2', 'Standar 6x3'], ['3', 'Kecil 4x2']], '')}</p>
+        ${tbl}<input type="hidden" name="_csrf" value="${ctx.session.csrf}"></form>`,
+    });
+    if (!tabel) return;
+    ctx.page('Label aset', h`<form class="filters" method="get">${select('status', STAT, q.status)}
       ${select('unit', [['', 'Semua sub unit']].concat(units.map(([id, l]) => [c.unitById[id].kode, l])), q.unit)}<button class="btn">Saring</button></form>
-      <form method="get" action="/label/cetak" target="_blank" class="frm">${U.h`<p class="muted">Pilih label lalu cetak pada kertas label (A4). Label berukuran sebenarnya: Besar 8 x 4 cm, Standar 6 x 3 cm, Kecil 4 x 2 cm. Setelah ditempel, tandai "terpasang". ${rows.length >= 500 ? 'Menampilkan 500 label pertama; persempit saringan.' : ''}</p>`}
-      <p><button class="btn primary">Cetak label terpilih</button> <label><input type="checkbox" onclick="document.querySelectorAll('.pil').forEach(x=>x.checked=this.checked)"> pilih semua</label> &nbsp; Ukuran: ${select('ukuran', [['', 'Sesuai templat'], ['1', 'Besar 8x4'], ['2', 'Standar 6x3'], ['3', 'Kecil 4x2']], '')}</p>
-      <table class="data compact"><thead><tr><th></th><th>Nomor aset</th><th>Nama</th><th>Unit</th><th>Ruangan</th><th>Versi</th><th>Templat</th><th>Status</th><th></th></tr></thead><tbody>
-      ${rows.map(l => h`<tr><td>${['belum_cetak', 'tercetak', 'terpasang'].includes(l.status) ? raw(`<input type="checkbox" class="pil" name="id" value="${esc(l.id)}">`) : ''}</td><td class="mono"><a href="/aset/${l.aset_id}">${l.nomor_aset}</a></td><td>${l.nama}</td><td>${l.unit_kode}</td><td>${l.kode_ruangan || ''}</td><td>v${l.versi}</td><td>${l.templat}</td><td>${badge(l.status)} ${l.alasan_nonaktif || ''}</td>
-        <td>${l.status === 'tercetak' || l.status === 'belum_cetak' ? raw(`<button class="btn sm" formmethod="post" formaction="/label/${esc(l.id)}/status" name="status" value="terpasang">Terpasang</button>`) : ''}</td></tr>`)}</tbody></table>
-      <input type="hidden" name="_csrf" value="${ctx.session.csrf}"></form>`);
+      <p class="muted">Centang label lalu cetak pada kertas label (A4). Label berukuran sebenarnya: Besar 8 x 4 cm, Standar 6 x 3 cm, Kecil 4 x 2 cm. Setelah ditempel, tandai "terpasang".</p>
+      ${tabel}`);
   });
   r.get('/label/cetak', async ctx => {
     const q = ctx.query; const ids = [].concat(q.id || []); const p = [];
@@ -125,16 +152,23 @@ module.exports = (r) => {
 
   /* ------------------------------------------------ DIR */
   r.get('/dir', async ctx => {
-    const p = []; const sc = U.scopeCond(ctx, 'u.kode', p);
-    const rows = await db.all(`SELECT r.*, u.kode unit_kode, u.nama unit_nama, pj.nama_lengkap pj, (SELECT count(*) FROM aset a WHERE a.ruangan_id=r.id AND a.status IN ('aktif','dimanfaatkan','usulan_hapus')) n,
-      (SELECT row_to_json(d) FROM (SELECT id, versi, tanggal, status FROM dir_ruangan WHERE ruangan_id=r.id ORDER BY versi DESC LIMIT 1) d) dir
-      FROM ruangan r JOIN unit_kerja u ON u.id=r.unit_id LEFT JOIN pengguna pj ON pj.id=r.penanggung_jawab_id WHERE r.aktif AND ${sc} ORDER BY u.kode, r.kode_ruangan`, p);
-    ctx.page('Daftar Inventaris Ruangan (DIR)', h`<p class="muted">DIR memuat aset tetap di setiap ruangan (Appendix 9), ditandatangani penanggung jawab ruangan dan atasan langsungnya. Buat versi baru setelah ada perubahan isi ruangan.</p>
-      ${U.h`<table class="data"><thead><tr><th>Kode ruangan</th><th>Nama ruangan</th><th>Sub unit</th><th>Penanggung jawab</th><th class="r">Jumlah aset</th><th>DIR terakhir</th><th></th></tr></thead><tbody>
-      ${rows.map(x => h`<tr><td>${x.kode_ruangan}</td><td>${x.nama}</td><td>${x.unit_kode}</td><td>${x.pj || '-'}</td><td class="r">${num(x.n)}</td><td>${x.dir ? h`v${x.dir.versi} ${tgl(x.dir.tanggal)} ${badge(x.dir.status)}` : '-'}</td>
-        <td><a class="btn sm" href="/laporan/dir?ruangan=${x.id}" target="_blank">Lihat isi terkini</a> ${x.dir ? h`<a class="btn sm" href="/laporan/dir?dir=${x.dir.id}" target="_blank">Cetak v${x.dir.versi}</a>` : ''}
+    const p = []; let sc = U.scopeCond(ctx, 'u.kode', p);
+    if (ctx.query.unit) { p.push(ctx.query.unit); sc += ` AND u.kode = $${p.length}`; }
+    const units = (await U.subUnitOptions(ctx, U.ALL)); const c = await ref.load();
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Ruangan dan Daftar Inventaris Ruangan (DIR)', sub: [ctx.query.unit ? 'Sub unit: ' + ctx.query.unit : ''], nomor: true, jumlah: ['n'],
+      sql: `SELECT r.id, r.kode_ruangan, r.nama, u.kode unit_kode, u.nama unit_nama, pj.nama_lengkap pj, (SELECT count(*) FROM aset a WHERE a.ruangan_id=r.id AND a.status IN ('aktif','dimanfaatkan','usulan_hapus')) n,
+        (SELECT row_to_json(d) FROM (SELECT id, versi, tanggal, status FROM dir_ruangan WHERE ruangan_id=r.id ORDER BY versi DESC LIMIT 1) d) dir
+        FROM ruangan r JOIN unit_kerja u ON u.id=r.unit_id LEFT JOIN pengguna pj ON pj.id=r.penanggung_jawab_id WHERE r.aktif AND ${sc}`, params: p, urut: 'unit_kode, kode_ruangan',
+      kolom: [{ t: 'Kode ruangan', k: 'kode_ruangan' }, { t: 'Nama ruangan', k: 'nama' }, { t: 'Sub unit', k: 'unit_kode', x: x => `${x.unit_kode} ${x.unit_nama}` }, { t: 'Penanggung jawab', k: 'pj' }, { t: 'Jumlah aset', k: 'n', angka: true },
+        { t: 'DIR terakhir', f: x => (x.dir ? h`v${x.dir.versi} ${tgl(x.dir.tanggal)} ${badge(x.dir.status)}` : '-'), x: x => (x.dir ? `v${x.dir.versi} ${tgl(x.dir.tanggal)} ${x.dir.status}` : '-') },
+        { t: '', ekspor: false, f: x => h`<a class="btn sm" href="/laporan/dir?ruangan=${x.id}" target="_blank">Lihat isi terkini</a> ${x.dir ? h`<a class="btn sm" href="/laporan/dir?dir=${x.dir.id}" target="_blank">Cetak v${x.dir.versi}</a>` : ''}
         ${U.can(ctx, x.unit_kode, 'A7') ? button(ctx, `/dir/${x.id}/buat`, 'Buat versi baru', { cls: 'btn sm' }) : ''}
-        ${x.dir && x.dir.status === 'draf' && (U.can(ctx, x.unit_kode, 'A8')) ? button(ctx, `/dir/${x.dir.id}/tandatangan`, 'Tanda tangani', { cls: 'btn sm primary' }) : ''}</td></tr>`)}</tbody></table>`}`);
+        ${x.dir && x.dir.status === 'draf' && (U.can(ctx, x.unit_kode, 'A8')) ? button(ctx, `/dir/${x.dir.id}/tandatangan`, 'Tanda tangani', { cls: 'btn sm primary' }) : ''}` }],
+    });
+    if (!tabel) return;
+    ctx.page('Daftar Inventaris Ruangan (DIR)', h`<p class="muted">DIR memuat aset tetap di setiap ruangan (Appendix 9), ditandatangani penanggung jawab ruangan dan atasan langsungnya. Buat versi baru setelah ada perubahan isi ruangan.</p>
+      <form class="filters" method="get">${select('unit', [['', 'Semua sub unit']].concat(units.map(([id, l]) => [c.unitById[id].kode, l])), ctx.query.unit)}<button class="btn">Saring</button></form>${tabel}`);
   });
   r.post('/dir/:ruangan/buat', async ctx => {
     const rr = await db.one('SELECT r.*, u.kode FROM ruangan r JOIN unit_kerja u ON u.id=r.unit_id WHERE r.id=$1', [ctx.params.ruangan]);

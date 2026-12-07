@@ -10,6 +10,7 @@ const R = require('../core/report');
 const audit = require('../core/audit');
 const { HttpError } = require('../core/http');
 const U = require('./_util');
+const { daftar } = require('../core/daftar');
 const { h, raw, num, rp, acc, tgl, tglPanjang, waktu, select, input, field, form, button, badge, pager, today, esc } = require('../core/html');
 const { penandaTangan } = require('./laporan');
 
@@ -30,18 +31,24 @@ module.exports = (r) => {
     if (q.sampai) { p.push(q.sampai); w.push(`j.tanggal <= $${p.length}`); }
     if (q.unit) { p.push(q.unit); p.push(q.unit + '.%'); w.push(`EXISTS (SELECT 1 FROM jurnal_baris b JOIN unit_kerja u ON u.id=b.unit_id WHERE b.jurnal_id=j.id AND (u.kode=$${p.length - 1} OR u.kode LIKE $${p.length}))`); }
     if (q.cari) { p.push('%' + q.cari + '%'); w.push(`(j.nomor ILIKE $${p.length} OR j.uraian ILIKE $${p.length})`); }
-    const per = 50; const hal = Math.max(1, Number(q.hal || 1));
-    const tot = await db.one(`SELECT count(*) n FROM jurnal j WHERE ${w.join(' AND ')}`, p);
-    const rows = await db.all(`SELECT j.*, (SELECT sum(debit) FROM jurnal_baris WHERE jurnal_id=j.id) total, p1.nama_lengkap pembuat, p2.nama_lengkap penyetuju FROM jurnal j LEFT JOIN pengguna p1 ON p1.id=j.pembuat_id LEFT JOIN pengguna p2 ON p2.id=j.penyetuju_id WHERE ${w.join(' AND ')} ORDER BY j.tanggal DESC, j.nomor DESC LIMIT ${per} OFFSET ${(hal - 1) * per}`, p);
     const c = await ref.load(); const aturan = [['', 'Semua aturan']].concat((await db.all('SELECT kode, transaksi FROM aturan_jurnal ORDER BY kode')).map(a => [a.kode, `${a.kode} ${a.transaksi}`]));
     const bisaPost = ctx.user.has('A16');
+    const sub = [q.status ? 'Status: ' + q.status : '', q.aturan ? 'Aturan: ' + q.aturan : '', q.unit ? 'Unit: ' + q.unit : '', q.dari || q.sampai ? `Periode: ${q.dari ? tgl(q.dari) : '...'} s.d. ${q.sampai ? tgl(q.sampai) : '...'}` : '', q.cari ? 'Pencarian: ' + q.cari : ''];
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Jurnal', sub, nomor: true, jumlah: ['total'], per: 20,
+      sql: `SELECT j.id, j.nomor, j.tanggal, j.jenis, j.aturan_kode, j.uraian, j.status, j.pembuat_id, (SELECT sum(debit) FROM jurnal_baris WHERE jurnal_id=j.id) total, p1.nama_lengkap pembuat, p2.nama_lengkap penyetuju FROM jurnal j LEFT JOIN pengguna p1 ON p1.id=j.pembuat_id LEFT JOIN pengguna p2 ON p2.id=j.penyetuju_id WHERE ${w.join(' AND ')}`,
+      params: p, urut: 'tanggal DESC, nomor DESC',
+      kolom: (bisaPost ? [{ t: raw('<input type="checkbox" title="Pilih semua di halaman ini" onclick="document.querySelectorAll(\'.pilj\').forEach(x=>x.checked=this.checked)">'), ekspor: false, f: j => (j.status === 'menunggu' && !(j.jenis === 'manual' && j.pembuat_id === ctx.user.id) ? raw(`<input type="checkbox" class="pilj" name="id" value="${esc(j.id)}">`) : '') }] : [])
+        .concat([{ t: 'Nomor', k: 'nomor', f: j => h`<a href="/akuntansi/jurnal/${j.id}">${j.nomor}</a>` }, { t: 'Tanggal', k: 'tanggal', tgl: true }, { t: 'Jenis', k: 'jenis', f: j => j.jenis.replace('_', ' '), x: j => j.jenis.replace('_', ' ') }, { t: 'Aturan', k: 'aturan_kode' },
+          { t: 'Uraian', k: 'uraian' }, { t: 'Jumlah (Rp)', k: 'total', uang: true }, { t: 'Pembuat', k: 'pembuat', f: j => j.pembuat || 'sistem', x: j => j.pembuat || 'sistem' }, { t: 'Penyetuju', k: 'penyetuju', tampil: false }, { t: 'Status', k: 'status', f: j => badge(j.status), x: j => j.status }]),
+      bungkus: bisaPost ? tbl => h`<form method="post" action="/akuntansi/jurnal/posting-massal"><input type="hidden" name="_csrf" value="${ctx.session.csrf}">${tbl}<p><button class="btn primary">Posting jurnal terpilih</button></p></form>` : null,
+    });
+    if (!tabel) return;
     ctx.page('Jurnal', h`<form class="filters">${select('status', [['', 'Semua status'], ['menunggu', 'Menunggu posting'], ['diposting', 'Diposting'], ['ditolak', 'Ditolak']], q.status)}${select('aturan', aturan, q.aturan)}${select('unit', await unitOpsi(ctx), q.unit)}
         ${input('dari', q.dari, 'type="date"')}${input('sampai', q.sampai, 'type="date"')}${input('cari', q.cari, 'placeholder="nomor / uraian"')}<button class="btn">Saring</button>
         ${ctx.user.has('A10') ? h`<a class="btn primary" href="/akuntansi/jurnal/baru">+ Jurnal manual</a> <a class="btn" href="/akuntansi/impor">Impor jurnal</a>` : ''}</form>
       <p class="muted">Jurnal otomatis dibentuk dari transaksi aset (aturan J-01 s.d. J-23) dan menunggu verifikasi Kepala Unit Akuntansi (A16). Jurnal manual tidak dapat diposting oleh pembuatnya. Jurnal terposting tidak dapat diubah; koreksi lewat jurnal pembalik.</p>
-      ${U.h`<form method="post" action="/akuntansi/jurnal/posting-massal"><input type="hidden" name="_csrf" value="${ctx.session.csrf}"><table class="data compact"><thead><tr>${bisaPost ? h`<th></th>` : ''}<th>Nomor</th><th>Tanggal</th><th>Jenis</th><th>Aturan</th><th>Uraian</th><th class="r">Jumlah</th><th>Pembuat</th><th>Status</th></tr></thead><tbody>
-      ${rows.map(j => h`<tr>${bisaPost ? h`<td>${j.status === 'menunggu' && !(j.jenis === 'manual' && j.pembuat_id === ctx.user.id) ? raw(`<input type="checkbox" name="id" value="${esc(j.id)}">`) : ''}</td>` : ''}<td><a href="/akuntansi/jurnal/${j.id}">${j.nomor}</a></td><td>${tgl(j.tanggal)}</td><td>${j.jenis.replace('_', ' ')}</td><td>${j.aturan_kode || ''}</td><td>${j.uraian}</td><td class="r">${rp(j.total)}</td><td>${j.pembuat || 'sistem'}</td><td>${badge(j.status)}</td></tr>`)}</tbody></table>
-      ${bisaPost ? h`<p><button class="btn primary">Posting jurnal terpilih</button></p>` : ''}</form>`}${pager(ctx, Number(tot.n), per)}`);
+      ${tabel}`);
   }, { roles: BACA });
   r.post('/akuntansi/jurnal/posting-massal', async ctx => {
     const ids = [].concat(ctx.body.id || []); let n = 0;
@@ -80,11 +87,15 @@ module.exports = (r) => {
     }
     if (j.status === 'diposting' && !j.dibalik_oleh_id && ctx.user.has('A10', 'A16')) aksi.push(form(ctx, `/akuntansi/jurnal/${j.id}/balik`, h`${input('tanggal', today(), 'type="date"')}${input('alasan', '', 'placeholder="alasan koreksi" required')}<button class="btn">Buat jurnal pembalik (J-18)</button>`, { cls: 'inline', confirm: 'Buat jurnal pembalik?' }));
     const rujukan = j.rujukan_tabel === 'aset' ? h`<a href="/aset/${j.rujukan_id}">aset</a>` : j.rujukan_tabel === 'usulan_penghapusan' ? h`<a href="/penghapusan/${j.rujukan_id}">usulan penghapusan</a>` : j.rujukan_tabel === 'mutasi_aset' ? h`<a href="/mutasi/${j.rujukan_id}">mutasi</a>` : j.rujukan_tabel === 'jurnal' ? h`<a href="/akuntansi/jurnal/${j.rujukan_id}">jurnal asal</a>` : (j.rujukan_tabel || '-');
+    const tBaris = await daftar(ctx, {
+      judul: 'Jurnal ' + j.nomor, sub: [`Tanggal ${tgl(j.tanggal)}; ${j.jenis}${j.aturan_kode ? ' / ' + j.aturan_kode : ''}`, j.uraian, 'Status: ' + j.status], data: rows, per: 50, jumlah: ['debit', 'kredit'],
+      kolom: [{ t: 'Akun', k: 'akun_kode', f: b => `${b.akun_kode} ${b.akun_nama}`, x: b => `${b.akun_kode} ${b.akun_nama}` }, { t: 'Unit', k: 'unit_kode' }, { t: 'Aset', k: 'nomor_aset', cls: 'mono' }, { t: 'Keterangan', k: 'uraian' }, { t: 'Debit (Rp)', k: 'debit', uang: true }, { t: 'Kredit (Rp)', k: 'kredit', uang: true }],
+    });
+    if (!tBaris) return;
     ctx.page('Jurnal ' + j.nomor, h`<div class="card"><dl class="kv"><dt>Tanggal</dt><dd>${tgl(j.tanggal)} (periode ${j.periode_kode})</dd><dt>Jenis / aturan</dt><dd>${j.jenis} ${j.aturan_kode ? h`/ ${j.aturan_kode} ${j.aturan_nama}` : ''}</dd><dt>Uraian</dt><dd>${j.uraian}</dd><dt>Kategori arus kas</dt><dd>${j.kategori_arus || '(otomatis)'}</dd>
       <dt>Rujukan</dt><dd>${rujukan}</dd><dt>Pembuat</dt><dd>${j.pembuat || 'sistem'} ${waktu(j.dibuat_pada)}</dd><dt>Status</dt><dd>${badge(j.status)} ${j.penyetuju ? h`oleh ${j.penyetuju} ${waktu(j.diposting_pada)}` : ''} ${j.catatan_penolakan || ''}</dd>
       ${j.dibalik_oleh_id ? h`<dt>Dibalik oleh</dt><dd><a href="/akuntansi/jurnal/${j.dibalik_oleh_id}">jurnal pembalik</a></dd>` : ''}</dl>
-      <table class="data"><thead><tr><th>Akun</th><th>Unit</th><th>Aset</th><th>Keterangan</th><th class="r">Debit</th><th class="r">Kredit</th></tr></thead><tbody>${rows.map(b => h`<tr><td>${b.akun_kode} ${b.akun_nama}</td><td>${b.unit_kode}</td><td class="mono">${b.nomor_aset || ''}</td><td>${b.uraian || ''}</td><td class="r">${rp(b.debit)}</td><td class="r">${rp(b.kredit)}</td></tr>`)}</tbody>
-      <tfoot><tr><td colspan="4">Jumlah</td><td class="r">${rp(rows.reduce((s, b) => s + Number(b.debit), 0))}</td><td class="r">${rp(rows.reduce((s, b) => s + Number(b.kredit), 0))}</td></tr></tfoot></table>${aksi}</div>`, { crumbs: [['Jurnal', '/akuntansi/jurnal'], [j.nomor]] });
+      ${tBaris}${aksi}</div>`, { crumbs: [['Jurnal', '/akuntansi/jurnal'], [j.nomor]] });
   }, { roles: ['A10', 'A16', 'A14', 'A15', 'A7', 'A1', 'A3'] });
   r.post('/akuntansi/jurnal/:id/posting', async ctx => { await db.tx(t => J.post(t, ctx.who(), ctx.params.id, ctx.user.id)); ctx.flash('ok', 'Jurnal diposting.'); ctx.redirect('/akuntansi/jurnal/' + ctx.params.id); }, { roles: ['A16'] });
   r.post('/akuntansi/jurnal/:id/tolak', async ctx => { await db.tx(t => J.reject(t, ctx.who(), ctx.params.id, ctx.body.alasan)); ctx.flash('ok', 'Jurnal ditolak.'); ctx.redirect('/akuntansi/jurnal/' + ctx.params.id); }, { roles: ['A16'] });
@@ -92,10 +103,15 @@ module.exports = (r) => {
 
   /* ------------------------------------------------ impor jurnal (UC-44) */
   r.get('/akuntansi/impor', async ctx => {
-    const rows = await db.all('SELECT i.*, p.nama_lengkap FROM impor_jurnal i LEFT JOIN pengguna p ON p.id=i.pengimpor_id ORDER BY i.dibuat_pada DESC');
+    const tabel = await daftar(ctx, {
+      judul: 'Riwayat Impor Jurnal', nomor: true, jumlah: ['jumlah_baris', 'jumlah_jurnal', 'ditolak'], kosong: 'Belum ada impor.',
+      sql: 'SELECT i.*, p.nama_lengkap FROM impor_jurnal i LEFT JOIN pengguna p ON p.id=i.pengimpor_id', urut: 'dibuat_pada DESC',
+      kolom: [{ t: 'Waktu', k: 'dibuat_pada', f: i => waktu(i.dibuat_pada), x: i => waktu(i.dibuat_pada) }, { t: 'Sumber', k: 'sumber' }, { t: 'Berkas', k: 'nama_berkas' }, { t: 'Baris', k: 'jumlah_baris', angka: true }, { t: 'Jurnal', k: 'jumlah_jurnal', angka: true }, { t: 'Ditolak', k: 'ditolak', angka: true }, { t: 'Catatan', k: 'catatan' }, { t: 'Oleh', k: 'nama_lengkap' }],
+    });
+    if (!tabel) return;
     ctx.page('Impor jurnal dari sistem lain', h`<div class="card narrow"><p>Format CSV (pemisah titik koma atau koma, baris pertama judul): <code>kelompok;tanggal;kode_unit;akun;debit;kredit;uraian</code>. Baris dengan kelompok sama menjadi satu jurnal dan harus seimbang. Berkas yang sama tidak dapat diimpor dua kali.</p>
       ${form(ctx, '/akuntansi/impor', h`${field('Sumber', select('sumber', [['penggajian', 'Penggajian'], ['keuangan_akademik', 'Keuangan akademik'], ['persediaan', 'Persediaan'], ['lainnya', 'Lainnya']], 'penggajian'))}${field('Kategori arus kas', select('kategori_arus', KAT, 'operasi'))}${field('Berkas CSV', raw('<input type="file" name="berkas" accept=".csv,text/csv" required>'))}<button class="btn primary">Impor</button>`, { multipart: true })}</div>
-      ${U.h`<table class="data"><thead><tr><th>Waktu</th><th>Sumber</th><th>Berkas</th><th class="r">Baris</th><th class="r">Jurnal</th><th class="r">Ditolak</th><th>Catatan</th><th>Oleh</th></tr></thead><tbody>${rows.map(i => h`<tr><td>${waktu(i.dibuat_pada)}</td><td>${i.sumber}</td><td>${i.nama_berkas}</td><td class="r">${i.jumlah_baris}</td><td class="r">${i.jumlah_jurnal}</td><td class="r">${i.ditolak}</td><td>${i.catatan || ''}</td><td>${i.nama_lengkap}</td></tr>`)}</tbody></table>`}`);
+      ${tabel}`);
   }, { roles: ['A10', 'A15', 'A16'] });
   r.post('/akuntansi/impor', async ctx => {
     const f = (ctx.files || [])[0]; if (!f) throw U.uerr('Pilih berkas CSV.');
@@ -146,12 +162,18 @@ module.exports = (r) => {
   r.get('/akuntansi/laporan', async ctx => {
     const tahun = Number(ctx.query.tahun || today().slice(0, 4)); const rows = await db.all('SELECT l.*, u.kode unit_kode, p1.nama_lengkap penelaah, p2.nama_lengkap pengesah FROM laporan_keuangan l LEFT JOIN unit_kerja u ON u.id=l.unit_id LEFT JOIN pengguna p1 ON p1.id=l.penelaah_id LEFT JOIN pengguna p2 ON p2.id=l.disahkan_oleh ORDER BY l.tahun DESC, l.bulan_akhir DESC');
     const opsi = await unitOpsi(ctx);
+    const tabel = await daftar(ctx, {
+      judul: 'Versi Laporan Keuangan yang Ditelaah dan Disahkan', data: rows, nomor: true, kosong: 'Belum ada versi laporan yang ditelaah.',
+      kolom: [{ t: 'Tahun', k: 'tahun', x: l => String(l.tahun) }, { t: 'Sampai bulan', k: 'bulan_akhir', angka: true }, { t: 'Tingkat', k: 'unit_kode', f: l => l.unit_kode || 'Yayasan', x: l => l.unit_kode || 'Yayasan' }, { t: 'Status', k: 'status', f: l => badge(l.status), x: l => l.status },
+        { t: 'Penelaah', k: 'penelaah' }, { t: 'Pengesah', k: 'pengesah' },
+        { t: '', ekspor: false, f: l => h`<a class="btn xs" target="_blank" href="/akuntansi/laporan/paket?unit=${l.unit_kode || ''}&tahun=${l.tahun}&bulan=${l.bulan_akhir}">lihat</a> ${l.status === 'ditelaah' && ((!l.unit_kode && ctx.user.has('A1')) || (l.unit_kode && ctx.user.has('A3', 'A1'))) ? button(ctx, `/akuntansi/laporan/${l.id}/sahkan`, 'Sahkan', { cls: 'btn xs primary' }) : ''}` }],
+    });
+    if (!tabel) return;
     ctx.page('Laporan keuangan', h`<div class="card"><form method="get" action="/akuntansi/laporan/paket" target="_blank" class="filters">${select('unit', opsi, '')}${input('tahun', tahun, 'type="number" style="width:6em"')}${select('bulan', [[12, 'Tahunan (s.d. Desember)'], [6, 'Semester I (s.d. Juni)'], [Number(today().slice(5, 7)) - 1 || 1, 'Sampai bulan lalu']], 12)}
       ${select('lap', [['paket', 'Paket lengkap (5 laporan)'], ['posisi', 'Laporan Posisi Keuangan'], ['penghasilan', 'Laporan Penghasilan Komprehensif'], ['aset-neto', 'Laporan Perubahan Aset Neto'], ['arus-kas', 'Laporan Arus Kas'], ['catatan', 'Catatan atas Laporan Keuangan']], 'paket')}<button class="btn primary">Tampilkan</button></form>
       <p class="muted">Penyajian mengikuti entitas berorientasi nirlaba (aset neto tanpa dan dengan pembatasan; asumsi ISAK 35 yang perlu dikonfirmasi akuntan/auditor). Konsolidasi unit menjadi Universitas dan Yayasan: mutasi antar unit saling hapus otomatis karena dicatat dengan dimensi unit.</p></div>
       ${ctx.user.has('A16') ? h`<div class="card narrow"><h3>Telaah dan simpan versi</h3>${form(ctx, '/akuntansi/laporan/telaah', h`${field('Tingkat', select('unit', opsi, ''))}${field('Tahun', input('tahun', tahun - 1, 'type="number"'))}${field('Sampai bulan', input('bulan', 12, 'type="number" min="1" max="12"'))}${field('Catatan tambahan untuk CaLK', raw('<textarea name="catatan"></textarea>'))}<button class="btn">Simpan versi telaah</button>`)}</div>` : ''}
-      ${U.h`<table class="data"><thead><tr><th>Tahun</th><th>Sampai bulan</th><th>Tingkat</th><th>Status</th><th>Penelaah</th><th>Pengesah</th><th></th></tr></thead><tbody>${rows.map(l => h`<tr><td>${l.tahun}</td><td>${l.bulan_akhir}</td><td>${l.unit_kode || 'Yayasan'}</td><td>${badge(l.status)}</td><td>${l.penelaah || ''}</td><td>${l.pengesah || ''}</td>
-        <td><a class="btn xs" target="_blank" href="/akuntansi/laporan/paket?unit=${l.unit_kode || ''}&tahun=${l.tahun}&bulan=${l.bulan_akhir}">lihat</a> ${l.status === 'ditelaah' && ((!l.unit_kode && ctx.user.has('A1')) || (l.unit_kode && ctx.user.has('A3', 'A1'))) ? button(ctx, `/akuntansi/laporan/${l.id}/sahkan`, 'Sahkan', { cls: 'btn xs primary' }) : ''}</td></tr>`)}</tbody></table>`}`);
+      ${tabel}`);
   }, { roles: ['A10', 'A16', 'A14', 'A15', 'A1', 'A3'] });
   r.post('/akuntansi/laporan/telaah', async ctx => {
     const u = ctx.body.unit || null; const unit = u ? await ref.unitKode(u) : null; const tahun = Number(ctx.body.tahun); const bulan = Number(ctx.body.bulan || 12);
@@ -282,10 +304,16 @@ module.exports = (r) => {
     const B = [{ judul: ['LAPORAN ANGGARAN DAN REALISASI', `Tahun ${tahun}`] }, { kv: [['Entitas', await judulUnit(u)]] },
       { tabel: { head: [[{ t: 'Akun' }, { t: 'Nama' }, { t: 'Anggaran' }, { t: 'Realisasi' }, { t: 'Sisa' }, { t: '% realisasi' }]], rows: rows.map(x => [x.akun, x.nama, x.anggaran, x.realisasi, x.sisa, x.persen === null ? '-' : { v: x.persen, dec: 1 }]), nama: 'Anggaran' } },
       { teks: 'Realisasi pendapatan/beban dari buku besar; realisasi belanja modal (akun 1-2x) dari jurnal perolehan aset J-01, J-02, J-03, J-05, J-19, J-20.' }];
-    if (ctx.query.format || ctx.query.cetak) return R.send(ctx, 'Anggaran ' + tahun, B, { back: '/akuntansi/anggaran' });
+    if (ctx.query.cetak) return R.send(ctx, 'Anggaran ' + tahun, B, { back: '/akuntansi/anggaran' });
+    const tabel = await daftar(ctx, {
+      judul: 'Laporan Anggaran dan Realisasi Tahun ' + tahun, sub: ['Entitas: ' + await judulUnit(u)], data: rows, per: 50, jumlah: ['anggaran', 'realisasi', 'sisa'],
+      kolom: [{ t: 'Akun', k: 'akun' }, { t: 'Nama', k: 'nama' }, { t: 'Anggaran (Rp)', k: 'anggaran', uang: true }, { t: 'Realisasi (Rp)', k: 'realisasi', uang: true }, { t: 'Sisa (Rp)', k: 'sisa', uang: true },
+        { t: '% realisasi', k: 'persen', angka: true, dec: 1, f: x => (x.persen === null ? '-' : num(x.persen, 1)) }],
+    });
+    if (!tabel) return;
     const units = await U.subUnitOptions(ctx);
     ctx.page('Anggaran dan realisasi', h`<form class="filters">${select('unit', await unitOpsi(ctx), u || '')}${input('tahun', tahun, 'type="number" style="width:6em"')}<button class="btn">Tampilkan</button> <a class="btn" target="_blank" href="?unit=${u || ''}&tahun=${tahun}&cetak=1">Cetak</a></form>
-      <div class="doc">${R.html(B.slice(2))}</div>
+      ${tabel}<p class="muted small">Realisasi pendapatan/beban dari buku besar; realisasi belanja modal (akun 1-2x) dari jurnal perolehan aset J-01, J-02, J-03, J-05, J-19, J-20.</p>
       ${ctx.user.has('A10') ? h`<div class="card narrow"><h3>Isi atau ubah anggaran</h3>${form(ctx, '/akuntansi/anggaran', h`${field('Sub unit', select('unit_id', units, ''))}${field('Tahun', input('tahun', tahun, 'type="number"'))}${field('Akun', select('akun', await akunOpsi(), '5-11-001'))}${field('Jumlah (Rp)', input('jumlah', '', 'type="number" step="0.01" required'))}<button class="btn primary">Simpan</button>`)}</div>` : ''}`);
   }, { roles: ['A10', 'A16', 'A14', 'A15', 'A3'] });
   r.post('/akuntansi/anggaran', async ctx => {
@@ -295,10 +323,15 @@ module.exports = (r) => {
 
   /* ------------------------------------------------ periode (UC-39) */
   r.get('/akuntansi/periode', async ctx => {
-    const rows = await db.all(`SELECT p.*, u.nama_lengkap, (SELECT count(*) FROM jurnal j WHERE j.periode_kode=p.kode AND j.status='menunggu') menunggu, (SELECT count(*) FROM jurnal j WHERE j.periode_kode=p.kode) n FROM periode_akuntansi p LEFT JOIN pengguna u ON u.id=p.dikunci_oleh WHERE p.kode <= to_char(current_date + 31, 'YYYY-MM') ORDER BY p.kode DESC`);
-    ctx.page('Periode akuntansi', h`<p class="muted">Periode terkunci tidak menerima jurnal baru maupun posting. Kunci periode setelah rekonsiliasi; buka kunci hanya dengan alasan (tercatat di log audit).</p>${U.h`<table class="data"><thead><tr><th>Periode</th><th class="r">Jurnal</th><th class="r">Menunggu</th><th>Status</th><th>Dikunci</th><th></th></tr></thead><tbody>
-      ${rows.map(p => h`<tr><td>${p.kode}</td><td class="r">${p.n}</td><td class="r">${p.menunggu}</td><td>${badge(p.status)}</td><td>${p.nama_lengkap || ''} ${p.alasan_buka_kunci ? h`<small>(dibuka: ${p.alasan_buka_kunci})</small>` : ''}</td>
-        <td>${ctx.user.has('A16') ? (p.status === 'terbuka' ? button(ctx, `/akuntansi/periode/${p.kode}/kunci`, 'Kunci', { cls: 'btn xs', confirm: Number(p.menunggu) ? 'Masih ada jurnal menunggu; tetap kunci?' : null }) : form(ctx, `/akuntansi/periode/${p.kode}/buka`, h`${input('alasan', '', 'placeholder="alasan buka kunci" required')}<button class="btn xs">Buka</button>`, { cls: 'inline' })) : ''}</td></tr>`)}</tbody></table>`}`);
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Periode Akuntansi', per: 20, jumlah: ['n', 'menunggu'],
+      sql: `SELECT p.kode, p.status, p.alasan_buka_kunci, u.nama_lengkap, (SELECT count(*) FROM jurnal j WHERE j.periode_kode=p.kode AND j.status='menunggu') menunggu, (SELECT count(*) FROM jurnal j WHERE j.periode_kode=p.kode) n FROM periode_akuntansi p LEFT JOIN pengguna u ON u.id=p.dikunci_oleh WHERE p.kode <= to_char(current_date + 31, 'YYYY-MM')`, urut: 'kode DESC',
+      kolom: [{ t: 'Periode', k: 'kode' }, { t: 'Jurnal', k: 'n', angka: true }, { t: 'Menunggu', k: 'menunggu', angka: true }, { t: 'Status', k: 'status', f: p => badge(p.status), x: p => p.status },
+        { t: 'Dikunci oleh', k: 'nama_lengkap', f: p => h`${p.nama_lengkap || ''} ${p.alasan_buka_kunci ? h`<small>(dibuka: ${p.alasan_buka_kunci})</small>` : ''}`, x: p => (p.nama_lengkap || '') + (p.alasan_buka_kunci ? ` (dibuka: ${p.alasan_buka_kunci})` : '') },
+        { t: '', ekspor: false, f: p => (ctx.user.has('A16') ? (p.status === 'terbuka' ? button(ctx, `/akuntansi/periode/${p.kode}/kunci`, 'Kunci', { cls: 'btn xs', confirm: Number(p.menunggu) ? 'Masih ada jurnal menunggu; tetap kunci?' : null }) : form(ctx, `/akuntansi/periode/${p.kode}/buka`, h`${input('alasan', '', 'placeholder="alasan buka kunci" required')}<button class="btn xs">Buka</button>`, { cls: 'inline' })) : '') }],
+    });
+    if (!tabel) return;
+    ctx.page('Periode akuntansi', h`<p class="muted">Periode terkunci tidak menerima jurnal baru maupun posting. Kunci periode setelah rekonsiliasi; buka kunci hanya dengan alasan (tercatat di log audit).</p>${tabel}`);
   }, { roles: ['A10', 'A16', 'A15'] });
   r.post('/akuntansi/periode/:kode/kunci', async ctx => { await db.tx(async t => { await t.query("UPDATE periode_akuntansi SET status='terkunci', dikunci_oleh=$2, dikunci_pada=now() WHERE kode=$1", [ctx.params.kode, ctx.user.id]); await audit.log(t, ctx.who(), 'kunci', 'periode_akuntansi', ctx.params.kode, 'Kunci periode ' + ctx.params.kode, null, null); }); ctx.flash('ok', 'Periode dikunci.'); ctx.redirect('/akuntansi/periode'); }, { roles: ['A16'] });
   r.post('/akuntansi/periode/:kode/buka', async ctx => { await db.tx(async t => { await t.query("UPDATE periode_akuntansi SET status='terbuka', alasan_buka_kunci=$2 WHERE kode=$1", [ctx.params.kode, ctx.body.alasan]); await audit.log(t, ctx.who(), 'buka_kunci', 'periode_akuntansi', ctx.params.kode, 'Buka kunci periode ' + ctx.params.kode + ': ' + ctx.body.alasan, null, null); }); ctx.flash('ok', 'Periode dibuka.'); ctx.redirect('/akuntansi/periode'); }, { roles: ['A16'] });

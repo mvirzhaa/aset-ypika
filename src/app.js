@@ -66,7 +66,7 @@ function page(ctx, title, body, opts = {}) {
 <body class="${opts.cls || ''}">
 ${ls ? h`<div class="loginas">Anda (Administrator) sedang <b>Masuk sebagai ${u.nama_lengkap}</b> (${u.email}). Semua tindakan tercatat atas nama Anda. Batas waktu ${new Date(new Date(ls.batas).getTime() + 7 * 3600000).toISOString().slice(11, 16)} WIB.
   <form method="post" action="/masuk-sebagai/akhiri" class="inline"><input type="hidden" name="_csrf" value="${ctx.session.csrf}"><button class="btn sm">Akhiri</button></form></div>` : ''}
-<header class="top"><a href="/" class="brand"><img src="/static/logo-ypika.png" alt=""><span>Aset Tetap YPIKA</span></a>
+<header class="top"><button type="button" class="menu-btn" onclick="document.body.classList.toggle('menu-buka')" aria-label="Menu">&#9776;</button><a href="/" class="brand"><img src="/static/logo-ypika.png" alt=""><span>Aset Tetap YPIKA</span></a>
   <form action="/aset" method="get" class="search"><input name="q" placeholder="Cari nomor aset, nama, merk..." value="${ctx.path === '/aset' ? ctx.query.q || '' : ''}"></form>
   <div class="me"><a href="/sandi" title="Akun">${u.nama_lengkap}</a><small>${u.roleLabel}</small>
   <form method="post" action="/keluar" class="inline"><input type="hidden" name="_csrf" value="${ctx.session.csrf}"><button class="link">Keluar</button></form></div></header>

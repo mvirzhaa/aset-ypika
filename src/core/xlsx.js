@@ -6,13 +6,14 @@
  */
 const zlib = require('zlib');
 const MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const KOP_ALAMAT = 'Jalan KH. Sholeh Iskandar Km 2 Bogor';
 
 const CRC = (() => { const t = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();
 function crc32(buf) { let c = -1; for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ -1) >>> 0; }
 function zip(files) {
   const parts = []; const central = []; let off = 0;
   for (const [name, content] of files) {
-    const data = Buffer.from(content, 'utf8'); const comp = zlib.deflateRawSync(data); const nm = Buffer.from(name, 'utf8'); const crc = crc32(data);
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8'); const comp = zlib.deflateRawSync(data); const nm = Buffer.from(name, 'utf8'); const crc = crc32(data);
     const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(8, 8); lh.writeUInt16LE(0, 10); lh.writeUInt16LE(0x21, 12);
     lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nm.length, 26); lh.writeUInt16LE(0, 28);
     parts.push(lh, nm, comp);
@@ -43,13 +44,19 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
-function sheetXml(s) {
+function sheetXml(s, logo) {
   const rows = []; const merges = []; let r = 0; let maxC = 0;
   const cell = (c, v, st) => {
     if (v === null || v === undefined || v === '') return st ? `<c r="${col(c)}${r + 1}" s="${st}"/>` : '';
     if (typeof v === 'number' && isFinite(v)) return `<c r="${col(c)}${r + 1}" s="${st === 3 ? 2 : st === 6 ? 5 : st}"><v>${v}</v></c>`;
     return `<c r="${col(c)}${r + 1}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
   };
+  if (logo) {
+    // kop Yayasan: logo di kolom A baris 1-3, teks di kolom B
+    const kop = [['YAYASAN PENDIDIKAN ISLAM IBN KHALDUN BOGOR', 4], [KOP_ALAMAT, 0], ['Aplikasi Pengelolaan Aset Tetap', 0]];
+    for (const [t, st] of kop) { rows.push(`<row r="${r + 1}" ht="15" customHeight="1">${cell(1, t, st)}</row>`); r++; }
+    r++;
+  }
   for (const [i, t] of (s.title || []).entries()) { rows.push(`<row r="${r + 1}">${cell(0, t, i === 0 ? 4 : 7)}</row>`); r++; }
   if ((s.title || []).length) r++;
   // kepala tabel dengan sel gabungan
@@ -83,25 +90,45 @@ function sheetXml(s) {
   };
   body(s.rows); body(s.foot, true);
   for (const t of s.after || []) { r++; rows.push(`<row r="${r + 1}">${cell(0, t, 0)}</row>`); }
-  const widths = s.widths || Array.from({ length: maxC }, (_, i) => (s.money || []).includes(i) ? 16 : i === 0 ? 8 : 22);
+  const widths = (s.widths || Array.from({ length: maxC }, (_, i) => (s.money || []).includes(i) ? 16 : i === 0 ? 8 : 22)).slice();
+  if (logo) { widths[0] = Math.max(widths[0] || 0, 8.5); if (widths.length < 2) widths.push(40); }
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="14"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>
+<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="14"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>
 <sheetData>${rows.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}
-<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${logo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
 }
 
-function build(sheets) {
+const LOGO_W = 46; // piksel
+let LOGO = null;
+function logoPng() {
+  if (!LOGO) { const fs = require('fs'); const path = require('path'); const f = path.join(__dirname, '..', '..', 'public', 'logo-ypika-kecil.png'); const d = fs.readFileSync(f); LOGO = { data: d, w: d.readUInt32BE(16), h: d.readUInt32BE(20) }; }
+  return LOGO;
+}
+function drawingXml() {
+  const L = logoPng(); const cx = LOGO_W * 9525; const cy = Math.round(LOGO_W * L.h / L.w) * 9525;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>28575</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>19050</xdr:rowOff></xdr:from><xdr:ext cx="${cx}" cy="${cy}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo YPIKA"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
+}
+function build(sheets, opts = {}) {
+  const logo = opts.logo !== false;
   const names = []; const used = new Set();
   for (const s of sheets) { let n = String(s.name || 'Lembar').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31); let i = 2; while (used.has(n)) n = n.slice(0, 28) + ' ' + i++; used.add(n); names.push(n); }
   const files = [
-    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${logo ? '<Default Extension="png" ContentType="image/png"/>' : ''}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${logo ? `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : ''}`).join('')}</Types>`],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${x(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ['xl/styles.xml', STYLES],
   ];
-  sheets.forEach((s, i) => files.push([`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s)]));
+  sheets.forEach((s, i) => {
+    files.push([`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s, logo)]);
+    if (logo) {
+      files.push([`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${i + 1}.xml"/></Relationships>`]);
+      files.push([`xl/drawings/drawing${i + 1}.xml`, drawingXml()]);
+      files.push([`xl/drawings/_rels/drawing${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo-ypika.png"/></Relationships>`]);
+    }
+  });
+  if (logo) files.push(['xl/media/logo-ypika.png', logoPng().data]);
   return zip(files);
 }
 

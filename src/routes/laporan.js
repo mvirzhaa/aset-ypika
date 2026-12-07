@@ -14,6 +14,7 @@ const R = require('../core/report');
 const config = require('../config');
 const { HttpError } = require('../core/http');
 const U = require('./_util');
+const { daftar } = require('../core/daftar');
 const { h, raw, num, rp, tgl, tglPanjang, select, input, field, form, button, badge, today, esc } = require('../core/html');
 
 const KS = U.KONDISI_SINGKAT;
@@ -341,12 +342,19 @@ module.exports = (r) => {
       if (l && l.status === 'disahkan' && ((s.kode.startsWith('1.') && ctx.user.has('A6')) || (!s.kode.startsWith('1.') && U.can(ctx, s.kode, 'A7')))) out.push(button(ctx, `/laporan/status/${l.id}/kirim`, 'Kirim', { cls: 'btn xs primary' }));
       if (l && l.status === 'dikirim' && ctx.user.has('A1')) out.push(button(ctx, `/laporan/status/${l.id}/terima`, 'Terima', { cls: 'btn xs' }));
       out.push(h` <a class="xs" target="_blank" href="/laporan/aset?jenis=${jenis}&tahun=${tahun}&unit=${s.kode}">lihat</a>`);
-      return h`<td>${out}</td>`;
+      return out;
     };
+    const teks = (s, jenis) => { const l = by[s.kode + jenis]; return l ? `${l.terlambat ? 'terlambat' : l.status}${l.dikirim_pada ? ' (kirim ' + tgl(l.dikirim_pada) + ')' : ''}` : 'belum disusun'; };
+    const tabel = await daftar(ctx, {
+      judul: 'Status Pengiriman Laporan Aset Tetap ' + tahun, data: subs, nomor: true, per: 50,
+      kolom: [{ t: 'Sub unit', k: 'kode', f: s => `${s.kode} ${s.nama}`, x: s => `${s.kode} ${s.nama}` }, { t: `Semester I ${tahun}`, f: s => cell(s, 'semester_1'), x: s => teks(s, 'semester_1') },
+        { t: `Semester II ${tahun}`, f: s => cell(s, 'semester_2'), x: s => teks(s, 'semester_2') }, { t: `Tahunan ${tahun}`, f: s => cell(s, 'tahunan'), x: s => teks(s, 'tahunan') }],
+    });
+    if (!tabel) return;
     ctx.page('Pengiriman laporan aset', h`<form class="filters">${input('tahun', tahun, 'type="number" style="width:6em"')}<button class="btn">Tampilkan</button></form>
       <p class="muted">Alur: Pengelola Aset Tetap menyusun; pimpinan unit (atau Wakil Rektor Bidang Sumber Daya untuk biro, lembaga, dan kantor) mengesahkan sehingga angka terkunci; Biro Administrasi Sumber Daya dan Kerjasama mengompilasi dan mengirim laporan unit di UIKA ke Pengurus Yayasan paling lambat tanggal 10 bulan berikutnya (Semester I: 10 Juli; Semester II dan Tahunan: 10 Januari).
       Kompilasi: <a target="_blank" href="/laporan/aset?jenis=semester_1&tahun=${tahun}&unit=1">Semester I UIKA</a>, <a target="_blank" href="/laporan/aset?jenis=semester_2&tahun=${tahun}&unit=1">Semester II UIKA</a>, <a target="_blank" href="/laporan/aset?jenis=tahunan&tahun=${tahun}&unit=1">Tahunan UIKA</a>${ctx.user.readScope() === null ? h`, <a target="_blank" href="/laporan/aset?jenis=tahunan&tahun=${tahun}&unit=">Tahunan Yayasan</a>` : ''}.</p>
-      ${U.h`<table class="data"><thead><tr><th>Sub unit</th><th>Semester I ${tahun}</th><th>Semester II ${tahun}</th><th>Tahunan ${tahun}</th></tr></thead><tbody>${subs.map(s => h`<tr><td>${s.kode} ${s.nama}</td>${cell(s, 'semester_1')}${cell(s, 'semester_2')}${cell(s, 'tahunan')}</tr>`)}</tbody></table>`}`);
+      ${tabel}`);
   });
   r.post('/laporan/status/susun', async ctx => {
     const u = await ref.unit(ctx.body.unit_id); if (!U.can(ctx, u.kode, 'A7')) throw new HttpError(403, 'Hanya Pengelola Aset Tetap unit.');
@@ -391,12 +399,17 @@ module.exports = (r) => {
     const p = []; const sc = U.scopeCond(ctx, 'u.kode', p);
     const rows = await db.all(`SELECT r.*, u.kode, u.nama, a.nama_lengkap ttd_aset, b.nama_lengkap ttd_akun FROM rekonsiliasi r JOIN unit_kerja u ON u.id=r.unit_id LEFT JOIN pengguna a ON a.id=r.ttd_aset_id LEFT JOIN pengguna b ON b.id=r.ttd_akuntansi_id WHERE ${sc} ORDER BY r.tahun DESC, r.semester DESC, u.kode`, p);
     const th = Number(today().slice(0, 4));
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Rekonsiliasi Nilai Aset dengan Akuntansi', data: rows, nomor: true, jumlah: ['selisih'],
+      kolom: [{ t: 'Periode', k: 'tahun', f: x => `${x.tahun} S${x.semester}`, x: x => `${x.tahun} Semester ${x.semester}` }, { t: 'Sub unit', k: 'kode', f: x => `${x.kode} ${x.nama}`, x: x => `${x.kode} ${x.nama}` },
+        { t: 'Selisih (Rp)', k: 'selisih', uang: true }, { t: 'Pengelola aset', k: 'ttd_aset' }, { t: 'Akuntansi', k: 'ttd_akun' }, { t: 'Status', k: 'status', f: x => badge(x.status), x: x => x.status },
+        { t: '', ekspor: false, f: x => h`<a class="btn xs" target="_blank" href="/laporan/rekonsiliasi?id=${x.id}">cetak</a> ${x.status === 'berjalan' && !x.ttd_aset_id && U.can(ctx, x.kode, 'A7') ? button(ctx, `/rekonsiliasi/${x.id}/ttd`, 'Tanda tangan (aset)', { cls: 'btn xs primary', fields: raw('<input type="hidden" name="sebagai" value="aset"><input name="catatan" placeholder="catatan selisih">') }) : ''}
+        ${x.status === 'berjalan' && !x.ttd_akuntansi_id && ctx.user.has('A10', 'A16') ? button(ctx, `/rekonsiliasi/${x.id}/ttd`, 'Tanda tangan (akuntansi)', { cls: 'btn xs primary', fields: raw('<input type="hidden" name="sebagai" value="akuntansi">') }) : ''}` }],
+    });
+    if (!tabel) return;
     ctx.page('Rekonsiliasi semester', h`<p class="muted">Rekonsiliasi pencatatan aset (register) dengan akuntansi keuangan (buku besar) setiap semester, ditandatangani pimpinan unit fungsi aset dan unit akuntansi keuangan (Bab II H). Selisih harus ditelusuri sebelum ditandatangani.</p>
       ${ctx.user.has('A10') ? h`<div class="card narrow">${form(ctx, '/rekonsiliasi', h`${field('Sub unit', select('unit_id', [['semua', 'Seluruh sub unit']].concat(await U.subUnitOptions(ctx)), 'semua'))}${field('Tahun', input('tahun', th, 'type="number"'))}${field('Semester', select('semester', [[1, 'I (per 30 Juni)'], [2, 'II (per 31 Desember)']], 1))}<button class="btn primary">Susun rekonsiliasi</button>`)}</div>` : ''}
-      ${U.h`<table class="data"><thead><tr><th>Periode</th><th>Sub unit</th><th class="r">Selisih</th><th>Pengelola aset</th><th>Akuntansi</th><th>Status</th><th></th></tr></thead><tbody>
-      ${rows.map(x => h`<tr><td>${x.tahun} S${x.semester}</td><td>${x.kode} ${x.nama}</td><td class="r">${rp(x.selisih)}</td><td>${x.ttd_aset || '-'}</td><td>${x.ttd_akun || '-'}</td><td>${badge(x.status)}</td>
-        <td><a class="btn xs" target="_blank" href="/laporan/rekonsiliasi?id=${x.id}">cetak</a> ${x.status === 'berjalan' && !x.ttd_aset_id && U.can(ctx, x.kode, 'A7') ? button(ctx, `/rekonsiliasi/${x.id}/ttd`, 'Tanda tangan (aset)', { cls: 'btn xs primary', fields: raw('<input type="hidden" name="sebagai" value="aset"><input name="catatan" placeholder="catatan selisih">') }) : ''}
-        ${x.status === 'berjalan' && !x.ttd_akuntansi_id && ctx.user.has('A10', 'A16') ? button(ctx, `/rekonsiliasi/${x.id}/ttd`, 'Tanda tangan (akuntansi)', { cls: 'btn xs primary', fields: raw('<input type="hidden" name="sebagai" value="akuntansi">') }) : ''}</td></tr>`)}</tbody></table>`}`);
+      ${tabel}`);
   });
   r.post('/rekonsiliasi', async ctx => {
     const subs = ctx.body.unit_id === 'semua' ? (await ref.subUnits(null)) : [await ref.unit(ctx.body.unit_id)];

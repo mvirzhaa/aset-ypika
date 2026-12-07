@@ -13,6 +13,7 @@
     "seed": "node scripts/seed.js",
     "demo": "node scripts/setup.js --reset && node scripts/seed.js",
     "test": "node test/smoke.js",
+    "test:daftar": "node test/daftar.js",
     "test:alur": "node test/alur.js"
   },
   "dependencies": {},

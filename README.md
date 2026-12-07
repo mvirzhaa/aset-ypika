@@ -208,13 +208,22 @@ Menu **Akuntansi**: Laporan Posisi Keuangan, Laporan Penghasilan Komprehensif, L
 
 Contoh PDF seluruh laporan dari data contoh disertakan terpisah (folder `contoh-laporan`).
 
-## 6. Struktur proyek
+## 6. Daftar, paging, dan ekspor
+
+- Setiap kartu dan bagian di **Beranda** dapat diklik untuk membuka halaman rinciannya: aset tercatat (Daftar aset), nilai perolehan, nilai buku, sub unit dalam lingkup, nilai per golongan dan per sub kelompok, tugas menunggu, pemberitahuan (termasuk masa berlaku lisensi), dan aktivitas.
+- Setiap tabel daftar di aplikasi memakai komponen yang sama (`src/core/daftar.js`):
+  - pilihan **10, 20, 50, atau 100** data per halaman dan navigasi halaman (pertama, sebelumnya, nomor halaman, berikutnya, terakhir);
+  - tombol **Excel** dan **PDF** yang mengunduh **seluruh data hasil saringan** (bukan hanya halaman yang tampil), dengan kop dan **logo Yayasan**, judul, keterangan saringan, jumlah data, baris jumlah, serta keterangan waktu cetak dan pengguna;
+  - PDF dibuat langsung oleh server (A4, otomatis mendatar bila kolom banyak, kepala tabel diulang dan logo pada setiap halaman, nomor halaman), tanpa paket tambahan.
+- Di layar ponsel, menu dibuka dengan tombol &#9776; di kiri atas, dan tabel dapat digeser ke samping.
+
+## 7. Struktur proyek
 
 ```
 server.js                 titik masuk server HTTP
 src/config.js             konfigurasi (.env)
 src/app.js                tata letak, menu per peran, keamanan permintaan
-src/core/                 http, sesi & otorisasi, log audit berantai hash, HTML, laporan (HTML/Excel), QR, XLSX
+src/core/                 http, sesi & otorisasi, log audit berantai hash, HTML, laporan (HTML/Excel), QR, XLSX, PDF, komponen daftar
 src/db/                   koneksi PostgreSQL (klien bawaan atau paket pg)
 src/services/             logika bisnis: aset, penyusutan, penghapusan, laporan, jurnal, akuntansi, lainnya
 src/routes/               halaman dan aksi per modul
@@ -223,13 +232,14 @@ db/ref.js, db/units.js    data referensi dan unit kerja
 scripts/setup.js          membuat skema, referensi, administrator
 scripts/seed.js           data contoh
 test/smoke.js             uji asap: membuka seluruh halaman dan laporan untuk 11 aktor (tidak mengubah data)
+test/daftar.js            uji daftar: pilihan per halaman, paging, dan setiap tombol ekspor Excel/PDF (berkas sah, berlogo)
 test/alur.js              uji alur: registrasi s.d. penghapusan, jurnal, Masuk sebagai, log audit (MENGUBAH data; jalankan pada data contoh)
 public/                   CSS, JavaScript peramban, logo
 ```
 
-Pengujian (server harus berjalan, data contoh sudah dibuat): `npm test` lalu `npm run test:alur`. Setelah `test:alur`, jalankan ulang `npm run demo` bila ingin kembali ke data contoh awal.
+Pengujian (server harus berjalan, data contoh sudah dibuat): `npm test`, `npm run test:daftar`, lalu `npm run test:alur`. Setelah `test:alur`, jalankan ulang `npm run demo` bila ingin kembali ke data contoh awal.
 
-## 7. Catatan penerapan dan asumsi
+## 8. Catatan penerapan dan asumsi
 
 - Peran A7, A8, A9 mengikuti perubahan terakhir: A7 Pengelola Aset Tetap = Kepala TU fakultas/unit, A8 Penanggung Jawab Ruangan = Kepala TU fakultas/unit, A9 Unit Pemakai = program studi dan Wakil Dekan II di setiap unit. Pada unit selain fakultas, A9 diisi staf unit.
 - Kode lokasi memakai draf pedoman (0.00, 1.01-1.14, 2.01, 3.01, 3.02, 4.01). Bila kode resmi berbeda, sesuaikan `db/units.js` sebelum `npm run setup` (nomor aset memuat kode lokasi sehingga kode sebaiknya final sebelum aset didaftarkan). Unit dan ruangan baru dapat ditambah di menu Admin > Unit dan ruangan.

@@ -5,6 +5,7 @@ const ref = require('../services/ref');
 const H = require('../services/penghapusan');
 const { HttpError } = require('../core/http');
 const U = require('./_util');
+const { daftar } = require('../core/daftar');
 const { h, raw, num, rp, tgl, select, input, field, form, button, badge, today, esc } = require('../core/html');
 
 const CARA = Object.entries(H.CARA_LABEL);
@@ -29,10 +30,16 @@ module.exports = (r) => {
     const rows = await db.all(`SELECT u.*, uk.kode unit_kode, (SELECT count(*) FROM usulan_aset WHERE usulan_id=u.id) n, (SELECT sum(nilai_buku_saat_usul) FROM usulan_aset WHERE usulan_id=u.id) nb FROM usulan_penghapusan u JOIN unit_kerja uk ON uk.id=u.unit_id WHERE ${sc} ORDER BY u.tanggal DESC`, p);
     for (const x of rows) x.next = await H.tahapBerikut(x);
     const bisa = ctx.user.has('A5', 'A7');
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Usulan Penghapusan Aset Tetap', data: rows, nomor: true, jumlah: ['n', 'nb'], kosong: 'Belum ada usulan penghapusan.',
+      kolom: [{ t: 'Nomor', k: 'nomor_usulan', f: x => h`<a href="/penghapusan/${x.id}">${x.nomor_usulan}</a>` }, { t: 'Tanggal', k: 'tanggal', tgl: true }, { t: 'Unit', k: 'unit_kode' }, { t: 'Cara', k: 'cara', f: x => H.CARA_LABEL[x.cara], x: x => H.CARA_LABEL[x.cara] },
+        { t: 'Jumlah aset', k: 'n', angka: true }, { t: 'Nilai buku saat usul (Rp)', k: 'nb', uang: true }, { t: 'Status', k: 'status', f: x => badge(x.status), x: x => x.status },
+        { t: 'Menunggu / berita acara', f: x => (x.next ? h`${x.next.label} (${x.next.peran})` : x.nomor_berita_acara || ''), x: x => (x.next ? `${x.next.label} (${x.next.peran})` : x.nomor_berita_acara || '') }],
+    });
+    if (!tabel) return;
     ctx.page('Penghapusan aset', h`<p class="muted">Alur: usulan unit (dengan kajian legalitas dan ekonomis) &rarr; rekomendasi Rektor &rarr; pertimbangan Pengawas dan Pembina (aset tidak bergerak) &rarr; keputusan Ketua Pengurus &rarr; penaksiran harga minimum (penjualan/tukar menukar) &rarr; pelaksanaan oleh tim &rarr; persetujuan bukti oleh Rektor &rarr; aset dihapus dan berita acara terbit.</p>
       ${bisa ? h`<p><a class="btn primary" href="/penghapusan/baru">+ Ajukan penghapusan</a></p>` : ''}
-      ${U.h`<table class="data"><thead><tr><th>Nomor</th><th>Tanggal</th><th>Unit</th><th>Cara</th><th class="r">Aset</th><th class="r">Nilai buku</th><th>Status</th><th>Menunggu</th></tr></thead><tbody>
-      ${rows.map(x => h`<tr><td><a href="/penghapusan/${x.id}">${x.nomor_usulan}</a></td><td>${tgl(x.tanggal)}</td><td>${x.unit_kode}</td><td>${H.CARA_LABEL[x.cara]}</td><td class="r">${x.n}</td><td class="r">${rp(x.nb)}</td><td>${badge(x.status)}</td><td>${x.next ? h`${x.next.label} (${x.next.peran})` : x.nomor_berita_acara || ''}</td></tr>`)}</tbody></table>`}`);
+      ${tabel}`);
   });
   r.get('/penghapusan/baru', async ctx => {
     const units = await U.subUnitOptions(ctx, ['A5', 'A7']);
@@ -72,15 +79,22 @@ module.exports = (r) => {
       aksi = form(ctx, `/penghapusan/${u.id}/selesaikan`, h`<h3>${nx.label}</h3>${field('Nomor surat persetujuan', input('nomor_surat', ''))}${field('Tanggal berita acara', input('tanggal', today(), 'type="date"'))}<p class="muted small">Aset akan dikeluarkan dari daftar aset, jurnal penghapusan dibentuk, label dinonaktifkan, dan Berita Acara Hasil Pelaksanaan Penghapusan diterbitkan.</p><button class="btn primary">Setujui dan hapus aset</button>`, { confirm: 'Aset akan dihapus dari daftar aset. Lanjutkan?' });
     }
     const dok = await db.all("SELECT * FROM dokumen WHERE rujukan_tabel='usulan_penghapusan' AND rujukan_id=$1", [u.id]);
+    const tabelAset = await daftar(ctx, {
+      judul: 'Aset dalam Usulan Penghapusan ' + u.nomor_usulan, sub: [`${u.unit_kode} ${u.unit_nama}`, `Cara: ${H.CARA_LABEL[u.cara]}`], data: u.aset, nomor: true, jumlah: ['harga_perolehan', 'nilai_buku_saat_usul', 'taksiran', 'nilai_realisasi'],
+      kolom: [{ t: 'Nomor aset', k: 'nomor_aset', f: a => h`<a class="mono" href="/aset/${a.aset_id}">${a.nomor_aset}</a>` }, { t: 'Nama', k: 'nama' }, { t: 'Tahun', k: 'tahun_perolehan', x: a => String(a.tahun_perolehan) },
+        { t: 'Kondisi', k: 'kondisi_saat_usul', f: a => badge(a.kondisi_saat_usul), x: a => U.KONDISI_SINGKAT[a.kondisi_saat_usul] || a.kondisi_saat_usul }, { t: 'Harga perolehan (Rp)', k: 'harga_perolehan', uang: true },
+        { t: 'Nilai buku saat usul (Rp)', k: 'nilai_buku_saat_usul', uang: true }, { t: 'Taksiran minimum (Rp)', k: 'taksiran', uang: true }, { t: 'Realisasi (Rp)', k: 'nilai_realisasi', uang: true }, { t: 'Pihak lain', k: 'pihak_lain' },
+        { t: 'Status', k: 'status', f: a => badge(a.status), x: a => a.status }]
+        .concat(bolehTaksir || bolehLaks ? [{ t: 'Tindakan', ekspor: false, f: a => h`${bolehTaksir ? h`<div>Taksiran: ${taksirForm(a)}</div>` : ''}${bolehLaks ? h`<div>Pelaksanaan: ${laksForm(a)}</div>` : ''}` }] : []),
+    });
+    if (!tabelAset) return;
     ctx.page('Usulan penghapusan ' + u.nomor_usulan, h`<div class="grid2"><div class="card"><dl class="kv"><dt>Unit</dt><dd>${u.unit_kode} ${u.unit_nama}</dd><dt>Pengusul</dt><dd>${u.pengusul} (${u.pengusul_jab})</dd><dt>Tanggal</dt><dd>${tgl(u.tanggal)}</dd><dt>Sebab / cara</dt><dd>${u.sebab.replace('_', ' ')} / ${H.CARA_LABEL[u.cara]}</dd>
       <dt>Aset tidak bergerak</dt><dd>${u.ada_tidak_bergerak ? 'Ya (perlu pertimbangan Pengawas dan Pembina)' : 'Tidak'}</dd><dt>Alasan</dt><dd>${u.alasan}</dd><dt>Kajian legalitas</dt><dd>${u.kajian_legalitas || '-'}</dd><dt>Kajian ekonomis</dt><dd>${u.kajian_ekonomis || '-'}</dd>
       <dt>Status</dt><dd>${badge(u.status)} ${nx ? h`menunggu <b>${nx.label}</b> (${nx.peran})` : ''}</dd><dt>SK persetujuan</dt><dd>${u.nomor_sk_persetujuan || '-'}</dd><dt>Berita acara</dt><dd>${u.nomor_berita_acara ? h`${u.nomor_berita_acara} <a href="/laporan/penghapusan?id=${u.id}&dok=ba" target="_blank">cetak</a>` : '-'}</dd>
       <dt>Lampiran</dt><dd>${dok.map(d => h`<a href="/dokumen/${d.id}">${d.nama_berkas}</a> `)}${dok.length ? '' : '-'}</dd></dl>
       <p><a class="btn" href="/laporan/penghapusan?id=${u.id}&dok=usulan" target="_blank">Cetak surat usulan</a> ${u.keputusan.length ? h`<a class="btn" href="/laporan/penghapusan?id=${u.id}&dok=keputusan" target="_blank">Cetak rekomendasi/keputusan</a>` : ''} ${u.aset.some(a => a.taksiran) ? h`<a class="btn" href="/laporan/penghapusan?id=${u.id}&dok=taksiran" target="_blank">Cetak taksiran harga</a>` : ''}</p></div>
       <div class="card"><h3>Riwayat keputusan</h3>${u.keputusan.map(k => h`<p>${tgl(k.tanggal)} <b>${k.tahap.replace(/_/g, ' ')}</b>: ${badge(k.keputusan === 'setuju' ? 'disetujui' : 'ditolak')} ${k.nama_lengkap} (${k.jabatan}) ${k.nomor_surat || ''} ${k.catatan ? '- ' + k.catatan : ''}</p>`)}${u.keputusan.length ? '' : h`<p class="muted">Belum ada keputusan.</p>`}${aksi}</div></div>
-      <div class="card"><h3>Aset dalam usulan</h3><table class="data compact"><tr><th>Nomor aset</th><th>Nama</th><th>Tahun</th><th>Kondisi</th><th class="r">Harga perolehan</th><th class="r">Nilai buku saat usul</th><th class="r">Taksiran minimum</th><th class="r">Realisasi</th><th>Pihak lain</th><th>Status</th></tr>
-      ${u.aset.map(a => h`<tr><td class="mono"><a href="/aset/${a.aset_id}">${a.nomor_aset}</a></td><td>${a.nama}</td><td>${a.tahun_perolehan}</td><td>${badge(a.kondisi_saat_usul)}</td><td class="r">${rp(a.harga_perolehan)}</td><td class="r">${rp(a.nilai_buku_saat_usul)}</td><td class="r">${a.taksiran !== null ? rp(a.taksiran) : '-'}</td><td class="r">${a.nilai_realisasi !== null ? rp(a.nilai_realisasi) : '-'}</td><td>${a.pihak_lain || ''}</td><td>${badge(a.status)}</td></tr>
-        ${bolehTaksir ? h`<tr><td colspan="10">Taksiran: ${taksirForm(a)}</td></tr>` : ''}${bolehLaks ? h`<tr><td colspan="10">Pelaksanaan: ${laksForm(a)}</td></tr>` : ''}`)}</table></div>`, { crumbs: [['Penghapusan', '/penghapusan'], [u.nomor_usulan]] });
+      <div class="card"><h3>Aset dalam usulan</h3>${tabelAset}</div>`, { crumbs: [['Penghapusan', '/penghapusan'], [u.nomor_usulan]] });
   });
   r.post('/penghapusan/:id/putuskan', async ctx => {
     const u = await getUsulan(ctx, ctx.params.id); const nx = u.next;

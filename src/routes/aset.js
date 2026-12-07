@@ -10,6 +10,7 @@ const audit = require('../core/audit');
 const xlsx = require('../core/xlsx');
 const { qrSvg } = require('../core/qr');
 const { HttpError } = require('../core/http');
+const { daftar } = require('../core/daftar');
 const U = require('./_util');
 const { h, raw, num, rp, tgl, waktu, select, input, field, form, button, badge, pager, today } = require('../core/html');
 
@@ -65,29 +66,42 @@ function asetQuery(ctx) {
 
 module.exports = (r) => {
   r.get('/aset', async ctx => {
-    const q = ctx.query; const per = 50; const hal = Math.max(1, Number(q.hal || 1));
+    const q = ctx.query;
     const { where, p } = asetQuery(ctx);
-    const from = `FROM aset a JOIN klasifikasi_aset k ON k.id = a.klasifikasi_id JOIN unit_kerja u ON u.id = a.lokasi_id LEFT JOIN ruangan r ON r.id = a.ruangan_id WHERE ${where}`;
-    if (q.format === 'xlsx') {
-      const rows = await db.all(`SELECT a.*, k.kode klas_kode, k.nama klas_nama, u.kode unit_kode, u.nama unit_nama, r.kode_ruangan ${from} ORDER BY a.nomor_aset`, p);
-      const cols = ['Nomor aset', 'Nama', 'Kode klasifikasi', 'Sub kelompok', 'Kode lokasi', 'Sub unit', 'Ruangan', 'Tahun', 'Jumlah', 'Satuan', 'Harga perolehan', 'Akumulasi penyusutan', 'Nilai buku', 'Kondisi', 'Status'];
-      const data = rows.map(a => [a.nomor_aset, a.nama, a.klas_kode, a.klas_nama, a.unit_kode, a.unit_nama, a.kode_ruangan || '', a.tahun_perolehan, a.jumlah, a.satuan, a.harga_perolehan, a.akumulasi_penyusutan, a.harga_perolehan - a.akumulasi_penyusutan, U.KONDISI_SINGKAT[a.kondisi], a.status]);
-      return ctx.download('daftar-aset.xlsx', xlsx.build([{ name: 'Daftar aset', title: ['Daftar Aset Tetap', 'Dicetak ' + today()], head: [cols.map(t => ({ t }))], rows: data, money: [10, 11, 12] }]), xlsx.MIME);
-    }
-    const tot = await db.one(`SELECT count(*) n, sum(a.harga_perolehan) h, sum(a.harga_perolehan - a.akumulasi_penyusutan) nb ${from}`, p);
-    const rows = await db.all(`SELECT a.*, a.harga_perolehan - a.akumulasi_penyusutan nb, k.kode klas_kode, k.nama klas_nama, u.kode unit_kode, u.singkatan unit_singkat, r.kode_ruangan ${from} ORDER BY u.kode, k.kode, a.tahun_perolehan, a.nup LIMIT ${per} OFFSET ${(hal - 1) * per}`, p);
     const c = await ref.load();
+    const sub = [];
+    if (q.unit) sub.push('Unit: ' + q.unit + ' ' + ((c.units.find(x => x.kode === q.unit) || {}).nama || ''));
+    else sub.push('Lingkup: ' + (ctx.user.readScope() === null ? 'seluruh Yayasan' : 'unit dalam lingkup pengguna'));
+    if (q.golongan) { const g = c.klas.find(k => k.tingkat === 1 && k.golongan === Number(q.golongan)); if (g) sub.push(`Golongan: ${g.kode} ${g.nama}`); }
+    if (q.klas) sub.push('Klasifikasi: ' + q.klas); if (q.kondisi) sub.push('Kondisi: ' + U.KONDISI_SINGKAT[q.kondisi]); if (q.status) sub.push('Status: ' + q.status); if (q.q) sub.push('Pencarian: ' + q.q);
+    const tabel = await daftar(ctx, {
+      judul: 'Daftar Aset Tetap', sub, nomor: true, jumlah: ['harga_perolehan', 'akumulasi_penyusutan', 'nb'], kosong: 'Tidak ada aset yang cocok dengan saringan.',
+      sql: `SELECT a.id, a.nomor_aset, a.nama, a.jumlah, a.satuan, a.tahun_perolehan, a.harga_perolehan, a.akumulasi_penyusutan, a.harga_perolehan - a.akumulasi_penyusutan nb, a.kondisi, a.status, a.nup,
+          k.kode klas_kode, k.nama klas_nama, u.kode unit_kode, u.singkatan unit_singkat, u.nama unit_nama, r.kode_ruangan
+        FROM aset a JOIN klasifikasi_aset k ON k.id = a.klasifikasi_id JOIN unit_kerja u ON u.id = a.lokasi_id LEFT JOIN ruangan r ON r.id = a.ruangan_id WHERE ${where}`,
+      params: p, urut: 'unit_kode, klas_kode, tahun_perolehan, nup',
+      kolom: [
+        { t: 'Nomor aset', k: 'nomor_aset', f: a => h`<a class="mono" href="/aset/${a.id}">${a.nomor_aset}</a>` },
+        { t: 'Nama', k: 'nama' },
+        { t: 'Sub kelompok', k: 'klas_kode', f: a => `${a.klas_kode} ${a.klas_nama}`, x: a => `${a.klas_kode} ${a.klas_nama}` },
+        { t: 'Unit', k: 'unit_kode', f: a => `${a.unit_kode} ${a.unit_singkat || ''}`, x: a => `${a.unit_kode} ${a.unit_nama}` },
+        { t: 'Ruangan', k: 'kode_ruangan' },
+        { t: 'Tahun', k: 'tahun_perolehan', x: a => String(a.tahun_perolehan) },
+        { t: 'Jumlah', k: 'jumlah', cls: 'r', f: a => `${num(a.jumlah)} ${a.satuan}`, x: a => `${num(a.jumlah)} ${a.satuan}` },
+        { t: 'Harga perolehan (Rp)', k: 'harga_perolehan', uang: true },
+        { t: 'Akumulasi penyusutan (Rp)', k: 'akumulasi_penyusutan', uang: true, tampil: false },
+        { t: 'Nilai buku (Rp)', k: 'nb', uang: true },
+        { t: 'Kondisi', k: 'kondisi', f: a => U.KONDISI_SINGKAT[a.kondisi], x: a => U.KONDISI_SINGKAT[a.kondisi], tengah: true },
+        { t: 'Status', k: 'status', f: a => badge(a.status), x: a => String(a.status).replace(/_/g, ' ') },
+      ],
+    });
+    if (!tabel) return;
     const gol = [['', 'Semua golongan']].concat(c.klas.filter(k => k.tingkat === 1 && ![6, 8].includes(k.golongan)).map(k => [k.golongan, `${k.kode} ${k.nama}`]));
-    const qs = new URLSearchParams(Object.entries(q).filter(([k]) => k !== 'hal')).toString();
     ctx.page('Daftar aset', h`
       <form class="filters" method="get">${input('q', q.q, 'placeholder="Nomor, nama, merk, nomor polisi"')}
-        ${select('unit', await U.unitFilterOptions(ctx), q.unit)}${select('golongan', gol, q.golongan)}${select('kondisi', [['', 'Semua kondisi']].concat(U.KONDISI), q.kondisi)}${select('status', U.STATUS_ASET, q.status)}
-        <button class="btn">Saring</button> <a class="btn" href="/aset?${raw(qs)}&format=xlsx">Unduh Excel</a> ${ctx.user.has('A7') ? h`<a class="btn primary" href="/aset/baru">+ Registrasi aset</a>` : ''} <a class="btn" href="/pindai">Pindai QR</a></form>
-      <p class="muted">${num(tot.n)} aset; nilai perolehan Rp${rp(tot.h)}; nilai buku Rp${rp(tot.nb)}.</p>
-      ${U.h`<div class="tbl-wrap"><table class="data"><thead><tr><th>Nomor aset</th><th>Nama</th><th>Sub kelompok</th><th>Unit</th><th>Ruangan</th><th>Tahun</th><th class="r">Jumlah</th><th class="r">Harga perolehan</th><th class="r">Nilai buku</th><th>Kondisi</th><th>Status</th></tr></thead><tbody>
-      ${rows.map(a => h`<tr><td class="mono"><a href="/aset/${a.id}">${a.nomor_aset}</a></td><td>${a.nama}</td><td>${a.klas_kode} ${a.klas_nama}</td><td>${a.unit_kode} ${a.unit_singkat}</td><td>${a.kode_ruangan || ''}</td><td>${a.tahun_perolehan}</td>
-        <td class="r">${num(a.jumlah)} ${a.satuan}</td><td class="r">${rp(a.harga_perolehan)}</td><td class="r">${rp(a.nb)}</td><td>${U.KONDISI_SINGKAT[a.kondisi]}</td><td>${badge(a.status)}</td></tr>`)}</tbody></table></div>`}
-      ${pager(ctx, Number(tot.n), per)}`);
+        ${select('unit', await U.unitFilterOptions(ctx), q.unit)}${select('golongan', gol, q.golongan)}${select('kondisi', [['', 'Semua kondisi']].concat(U.KONDISI), q.kondisi)}${select('status', U.STATUS_ASET, q.status)}${q.klas ? h`<input type="hidden" name="klas" value="${q.klas}">` : ''}
+        <button class="btn">Saring</button> ${ctx.user.has('A7') ? h`<a class="btn primary" href="/aset/baru">+ Registrasi aset</a>` : ''} <a class="btn" href="/pindai">Pindai QR</a></form>
+      ${tabel}`);
   });
 
   r.get('/aset/baru', async ctx => {
@@ -188,6 +202,35 @@ module.exports = (r) => {
       db.all("SELECT l.*, p.nama_lengkap pelaku, q.nama_lengkap atas_nama FROM log_audit l LEFT JOIN pengguna p ON p.id=l.pelaku_id LEFT JOIN pengguna q ON q.id=l.atas_nama_id WHERE l.objek_id=$1 ORDER BY l.id DESC LIMIT 20", [a.id]),
       k.golongan === 7 ? null : null,
     ]);
+    const judulAset = `${a.nomor_aset} ${a.nama}`;
+    const tabelTx = await daftar(ctx, {
+      kunci: 'tx', judul: 'Buku Transaksi Aset', sub: [judulAset], per: 10, nomor: true, data: tx,
+      kolom: [{ t: 'Tanggal', k: 'tanggal', tgl: true }, { t: 'Jenis', k: 'jenis_transaksi' }, { t: 'Bagian', k: 'bagian_laporan' }, { t: 'Nomor saat itu', k: 'nomor_aset', cls: 'mono' }, { t: 'Unit', k: 'unit_kode' }, { t: 'Klasifikasi', k: 'klas_kode' },
+        { t: 'Jumlah', k: 'jumlah', angka: true, f: t => (t.arah === 'kurang' ? '-' : '') + num(t.jumlah), x: t => (t.arah === 'kurang' ? -1 : 1) * Number(t.jumlah) },
+        { t: 'Nilai (Rp)', k: 'nilai', uang: true, f: t => (t.arah === 'kurang' ? '-' : '') + rp(t.nilai), x: t => (t.arah === 'kurang' ? -1 : 1) * Number(t.nilai) },
+        { t: 'Akumulasi (Rp)', k: 'akumulasi', uang: true }, { t: 'Keterangan', k: 'keterangan', f: t => h`${t.keterangan || ''}${t.jurnal_id ? h` <a href="/akuntansi/jurnal/${t.jurnal_id}">jurnal</a>` : ''}`, x: t => t.keterangan || '' }],
+    });
+    if (!tabelTx) return;
+    const tabelPs = await daftar(ctx, {
+      kunci: 'ps', judul: 'Riwayat Penyusutan / Amortisasi Aset', sub: [judulAset], per: 10, kosong: 'Belum ada penyusutan yang disetujui.',
+      sql: "SELECT p.periode, d.bulan_ke, d.beban, d.akumulasi_akhir, d.nilai_buku_akhir FROM penyusutan_detail d JOIN penyusutan_periode p ON p.id=d.periode_id WHERE d.aset_id=$1 AND p.status<>'pratinjau'", params: [a.id], urut: 'periode DESC', jumlah: ['beban'],
+      kolom: [{ t: 'Periode', k: 'periode' }, { t: 'Bulan ke', k: 'bulan_ke', angka: true }, { t: 'Beban (Rp)', k: 'beban', uang: true }, { t: 'Akumulasi (Rp)', k: 'akumulasi_akhir', uang: true }, { t: 'Nilai buku (Rp)', k: 'nilai_buku_akhir', uang: true }],
+    });
+    if (!tabelPs) return;
+    const tabelLog = await daftar(ctx, {
+      kunci: 'lg', judul: 'Log Audit Aset', sub: [judulAset], per: 10, nomor: true,
+      sql: 'SELECT l.id, l.waktu, l.aksi, l.ringkasan, p.nama_lengkap pelaku, q.nama_lengkap atas_nama FROM log_audit l LEFT JOIN pengguna p ON p.id=l.pelaku_id LEFT JOIN pengguna q ON q.id=l.atas_nama_id WHERE l.objek_id=$1', params: [a.id], urut: 'id DESC',
+      kolom: [{ t: 'Waktu', k: 'waktu', f: l => waktu(l.waktu), x: l => waktu(l.waktu) }, { t: 'Aksi', k: 'aksi' }, { t: 'Ringkasan', k: 'ringkasan' }, { t: 'Pelaku', k: 'pelaku' }, { t: 'Atas nama', k: 'atas_nama' }],
+    });
+    if (!tabelLog) return;
+    const tabelKt = await daftar(ctx, {
+      kunci: 'kt', judul: 'Keterkaitan Aset Tak Berwujud dan Aset Tetap', sub: [judulAset], data: kt, per: 10,
+      kolom: [{ t: 'ATB', k: 't_nomor', f: x => h`<a href="/aset/${x.t_id}">${x.t_nomor}</a> ${x.t_nama}`, x: x => `${x.t_nomor} ${x.t_nama}` }, { t: 'Jenis kaitan', k: 'jenis_kaitan', f: x => x.jenis_kaitan.replace(/_/g, ' '), x: x => x.jenis_kaitan.replace(/_/g, ' ') },
+        { t: 'Aset / ruangan / unit', f: x => (x.b_id ? h`<a href="/aset/${x.b_id}">${x.b_nomor}</a> ${x.b_nama}` : x.kode_ruangan || x.unit_nama || '-'), x: x => (x.b_id ? `${x.b_nomor} ${x.b_nama}` : x.kode_ruangan || x.unit_nama || '-') },
+        { t: 'Berlaku', f: x => `${tgl(x.berlaku_dari)} s.d. ${x.berlaku_sampai ? tgl(x.berlaku_sampai) : 'sekarang'} ${x.catatan || ''}`, x: x => `${tgl(x.berlaku_dari)} s.d. ${x.berlaku_sampai ? tgl(x.berlaku_sampai) : 'sekarang'} ${x.catatan || ''}`.trim() },
+        { t: '', ekspor: false, f: x => (!x.berlaku_sampai && U.can(ctx, kode, 'A7') ? button(ctx, `/aset/${a.id}/kaitan/${x.id}/lepas`, 'Lepas', { cls: 'btn sm' }) : '') }],
+    });
+    if (!tabelKt) return;
     const edit = U.can(ctx, kode, 'A7') && ['aktif', 'dimanfaatkan'].includes(a.status);
     const aktif = ['aktif', 'dimanfaatkan'].includes(a.status);
     const labelAktif = lab.find(l => ['belum_cetak', 'tercetak', 'terpasang'].includes(l.status));
@@ -242,7 +285,7 @@ module.exports = (r) => {
         <div class="card"><h3>Nilai</h3><dl class="kv">${nilaiRow('Harga perolehan', 'Rp' + rp(a.harga_perolehan))}${nilaiRow('Akumulasi penyusutan', 'Rp' + rp(a.akumulasi_penyusutan))}${nilaiRow('Nilai buku', h`<b>Rp${rp(a.nilai_buku)}</b>`)}${nilaiRow('Nilai sisa', 'Rp' + rp(a.nilai_sisa))}
           ${nilaiRow('Masa manfaat', a.masa_manfaat_bulan ? `${a.masa_manfaat_bulan} bulan (${num(a.masa_manfaat_bulan / 12, 1)} tahun; tarif ${num(1200 / a.masa_manfaat_bulan, 2)}% per tahun)` : 'tidak disusutkan')}
           ${nilaiRow('Sudah disusutkan', a.masa_manfaat_bulan ? `${a.bulan_tersusut} bulan sejak ${tgl(a.mulai_susut)}` : '-')}${nilaiRow('Beban per bulan berikutnya', bebanBln > 0 ? 'Rp' + rp(bebanBln) : '-')}</dl>
-          ${pen.length ? h`<details><summary>Penyusutan 12 bulan terakhir</summary><table class="data compact"><tr><th>Periode</th><th class="r">Beban</th><th class="r">Akumulasi</th><th class="r">Nilai buku</th></tr>${pen.map(p => h`<tr><td>${p.periode}</td><td class="r">${rp(p.beban)}</td><td class="r">${rp(p.akumulasi_akhir)}</td><td class="r">${rp(p.nilai_buku_akhir)}</td></tr>`)}</table></details>` : ''}</div>
+          ${pen.length ? h`<p><a href="#daftar-ps">Riwayat penyusutan per bulan &darr;</a></p>` : ''}</div>
         <div class="card"><h3>Label</h3>${!k.label_fisik ? h`<p class="muted">${k.golongan === 7 ? 'Aset tak berwujud memakai label digital (kode QR di atas dapat ditampilkan di halaman Tentang aplikasi).' : 'Golongan ini tidak diberi label fisik (tanah, bangunan, kendaraan bermotor).'}</p>` : ''}
           ${lab.map(l => h`<p>v${l.versi} ${l.templat} ${badge(l.status)} <span class="mono small">${l.nomor_aset}</span>${l.dipasang_pada ? h` <span class="small muted">dipasang ${tgl(l.dipasang_pada)}</span>` : ''}</p>`)}
           ${labelAktif ? h`<p><a class="btn" href="/label/cetak?aset=${a.id}" target="_blank">Cetak label</a>
@@ -251,10 +294,9 @@ module.exports = (r) => {
       </div>
       <div class="grid2"><div class="card"><h3>Isian KIAT ${k.golongan === 7 ? '6' : k.golongan}</h3><dl class="kv">${detRows}</dl></div>
         <div class="card"><h3>Tindakan</h3>${tindakan.length ? tindakan : h`<p class="muted">Tidak ada tindakan yang tersedia untuk peran Anda atau status aset ini.</p>`}</div></div>
-      ${kt.length ? h`<div class="card"><h3>Keterkaitan ATB dan aset tetap</h3><table class="data compact"><tr><th>ATB</th><th>Jenis kaitan</th><th>Aset / ruangan / unit</th><th>Berlaku</th><th></th></tr>${kt.map(x => h`<tr><td><a href="/aset/${x.t_id}">${x.t_nomor}</a> ${x.t_nama}</td><td>${x.jenis_kaitan.replace(/_/g, ' ')}</td><td>${x.b_id ? h`<a href="/aset/${x.b_id}">${x.b_nomor}</a> ${x.b_nama}` : x.kode_ruangan || x.unit_nama || '-'}</td><td>${tgl(x.berlaku_dari)} s.d. ${x.berlaku_sampai ? tgl(x.berlaku_sampai) : 'sekarang'} ${x.catatan || ''}</td>
-        <td>${!x.berlaku_sampai && U.can(ctx, kode, 'A7') ? button(ctx, `/aset/${a.id}/kaitan/${x.id}/lepas`, 'Lepas', { cls: 'btn sm' }) : ''}</td></tr>`)}</table></div>` : ''}
-      <div class="card"><h3>Buku transaksi aset (sumber Laporan Semester dan Tahunan)</h3><table class="data compact"><tr><th>Tanggal</th><th>Jenis</th><th>Bagian</th><th>Nomor saat itu</th><th>Unit</th><th>Klasifikasi</th><th class="r">Jumlah</th><th class="r">Nilai</th><th class="r">Akumulasi</th><th>Keterangan</th></tr>
-        ${tx.map(t => h`<tr><td>${tgl(t.tanggal)}</td><td>${t.jenis_transaksi}</td><td>${t.bagian_laporan}</td><td class="mono">${t.nomor_aset}</td><td>${t.unit_kode}</td><td>${t.klas_kode}</td><td class="r">${t.arah === 'kurang' ? '-' : ''}${num(t.jumlah)}</td><td class="r">${t.arah === 'kurang' ? '-' : ''}${rp(t.nilai)}</td><td class="r">${rp(t.akumulasi)}</td><td>${t.keterangan || ''}${t.jurnal_id ? h` <a href="/akuntansi/jurnal/${t.jurnal_id}">jurnal</a>` : ''}</td></tr>`)}</table></div>
+      ${kt.length ? h`<div class="card"><h3>Keterkaitan ATB dan aset tetap</h3>${tabelKt}</div>` : ''}
+      <div class="card"><h3>Buku transaksi aset (sumber Laporan Semester dan Tahunan)</h3>${tabelTx}</div>
+      ${pen.length ? h`<div class="card"><h3>Riwayat penyusutan / amortisasi</h3>${tabelPs}</div>` : ''}
       <div class="grid2">
         <div class="card"><h3>Riwayat</h3>
           ${rn.map(x => h`<p>${tgl(x.tanggal)} nomor <span class="mono">${x.nomor_lama}</span> menjadi <span class="mono">${x.nomor_baru}</span> (${x.alasan})</p>`)}
@@ -265,7 +307,8 @@ module.exports = (r) => {
           ${!rn.length && !rk.length && !mut.length && !kp.length && !kor.length ? h`<p class="muted">Belum ada riwayat perubahan.</p>` : ''}</div>
         <div class="card"><h3>Dokumen</h3>${dk.map(x => h`<p>${x.jenis.replace('_', ' ')} ${x.nomor} &middot; asli di ${x.tempat_simpan.replace('_', ' ')} ${badge(x.status)}</p>`)}
           ${dok.map(x => h`<p><a href="/dokumen/${x.id}">${x.nama_berkas}</a> <span class="muted small">${x.jenis}, ${num(x.ukuran_byte / 1024, 0)} KB</span></p>`)}${!dk.length && !dok.length ? h`<p class="muted">Belum ada dokumen.</p>` : ''}
-          <h3>Log audit aset ini</h3><ul class="log">${logs.map(l => h`<li><small>${waktu(l.waktu)}</small> ${l.ringkasan} <span class="muted">(${l.pelaku}${l.atas_nama ? ' sebagai ' + l.atas_nama : ''})</span></li>`)}</ul></div></div>`, { crumbs: [['Aset', '/aset'], [a.nomor_aset]] });
+          </div></div>
+      <div class="card"><h3>Log audit aset ini</h3>${tabelLog}</div>`, { crumbs: [['Aset', '/aset'], [a.nomor_aset]] });
   });
 
   r.get('/aset/:id/ubah', async ctx => {
