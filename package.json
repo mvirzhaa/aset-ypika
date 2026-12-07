@@ -1,0 +1,22 @@
+{
+  "name": "aset-ypika",
+  "version": "1.0.0",
+  "description": "Aplikasi Pengelolaan Aset Tetap Yayasan Pendidikan Islam Ibn Khaldun Bogor (YPIKA) dan Universitas Ibn Khaldun Bogor",
+  "main": "server.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "setup": "node scripts/setup.js",
+    "reset": "node scripts/setup.js --reset",
+    "seed": "node scripts/seed.js",
+    "demo": "node scripts/setup.js --reset && node scripts/seed.js",
+    "test": "node test/smoke.js",
+    "test:alur": "node test/alur.js"
+  },
+  "dependencies": {},
+  "optionalDependencies": {
+    "pg": "^8.11.0"
+  }
+}
