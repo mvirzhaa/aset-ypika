@@ -130,7 +130,9 @@ async function main() {
     const u = await addUser(email, jab, unitKode || (email.includes('ypika') ? '0.00' : '1.01'), gelar); await role(u, kode, unitKode, jab);
     (G[kode] = G[kode] || []).push(u);
   }
-  const admin = await db.one("SELECT * FROM pengguna WHERE email = 'admin@uika-bogor.ac.id'");
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@uika-bogor.ac.id').toLowerCase();
+  const admin = await db.one('SELECT * FROM pengguna WHERE email = $1', [adminEmail])
+    || await db.one("SELECT p.* FROM pengguna p JOIN pengguna_peran pp ON pp.pengguna_id=p.id WHERE pp.peran_kode='A15' LIMIT 1");
   if (admin) await db.query('UPDATE pengguna SET kata_sandi_hash = $2, harus_ganti_sandi = false, unit_id = $3 WHERE id = $1', [admin.id, hpw, U('1.04').id]);
   const W = u => ({ pelaku_id: u.id, user_id: u.id, peran_kode: 'seed', ip: '127.0.0.1' });
   const a16 = G.A16[0], a10 = G.A10[0], a1 = G.A1[0], a3 = G.A3[0], a4 = G.A4[0], a6 = G.A6[0];
