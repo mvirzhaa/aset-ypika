@@ -12,11 +12,17 @@ if (fs.existsSync(envFile)) {
   }
 }
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
+function normalizeBasePath(p) {
+  const s = String(p || '').trim().replace(/\/+$/, '');
+  if (!s || s === '/') return '';
+  return s.startsWith('/') ? s : '/' + s;
+}
 
 module.exports = {
   root: ROOT,
   port: Number(env('PORT', 3000)),
   host: env('HOST', '0.0.0.0'),
+  basePath: normalizeBasePath(env('BASE_PATH', '')),
   baseUrl: env('BASE_URL', ''),
   secret: env('SESSION_SECRET', 'ganti-dengan-rahasia-acak-panjang'),
   secureCookie: env('COOKIE_SECURE', 'false') === 'true',

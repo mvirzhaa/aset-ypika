@@ -1,5 +1,7 @@
 // Interaksi kecil di sisi peramban: pemindaian QR dengan kamera dan formulir jurnal manual.
 (function () {
+  var sc = document.querySelector('script[src*="/static/app.js"]');
+  var basePath = sc ? new URL(sc.src, location.href).pathname.replace(/\/static\/app\.js.*$/, '') : '';
   // Pemindaian kamera (BarcodeDetector tersedia di Chrome/Edge Android dan sebagian desktop)
   var btn = document.getElementById('mulaiKamera');
   if (btn) {
@@ -12,7 +14,7 @@
         video.hidden = false; video.srcObject = stream; video.play(); info.textContent = 'Arahkan kamera ke kode QR label...';
         var loop = function () {
           det.detect(video).then(function (codes) {
-            if (codes.length) { stream.getTracks().forEach(function (t) { t.stop(); }); location.href = '/pindai/buka?kode=' + encodeURIComponent(codes[0].rawValue); }
+            if (codes.length) { stream.getTracks().forEach(function (t) { t.stop(); }); location.href = basePath + '/pindai/buka?kode=' + encodeURIComponent(codes[0].rawValue); }
             else requestAnimationFrame(loop);
           }).catch(function () { requestAnimationFrame(loop); });
         };

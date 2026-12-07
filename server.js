@@ -7,7 +7,7 @@ const { handler } = require('./src/app');
 
 const server = http.createServer(handler);
 server.listen(config.port, config.host, () => {
-  console.log(`Aset YPIKA berjalan di http://localhost:${config.port} (driver basis data: ${db.driver()})`);
+  console.log(`Aset YPIKA berjalan di http://localhost:${config.port}${config.basePath} (driver basis data: ${db.driver()})`);
 });
 // bersihkan sesi kedaluwarsa setiap jam
 setInterval(() => db.query('DELETE FROM sesi WHERE kedaluwarsa < now()').catch(() => {}), 3600 * 1000).unref();

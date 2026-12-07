@@ -92,8 +92,8 @@ async function before(ctx) {
   await auth.loadSession(ctx);
   const send = ctx.send.bind(ctx);
   ctx.send = async (...a) => { ctx._responded = true; try { await auth.saveSession(ctx); } catch (e) { console.error('[sesi]', e.message); } send(...a); };
-  ctx.html = (s, status) => ctx.send(String(s), 'text/html; charset=utf-8', status);
-  ctx.redirect = async (to) => { ctx._responded = true; try { await auth.saveSession(ctx); } catch (e) { /* */ } if (ctx.res.headersSent) return; ctx.res.statusCode = 303; ctx.res.setHeader('Location', to); ctx.res.end(); };
+  ctx.html = (s, status) => { const html = String(s); ctx.send(ctx.basePath ? html.replace(/\b(href|action|src)="(\/[^"]*)"/g, (m, attr, val) => (val.startsWith('//') || val === ctx.basePath || val.startsWith(ctx.basePath + '/') ? m : `${attr}="${ctx.basePath}${val}"`)) : html, 'text/html; charset=utf-8', status); };
+  ctx.redirect = async (to) => { ctx._responded = true; try { await auth.saveSession(ctx); } catch (e) { /* */ } if (ctx.res.headersSent) return; ctx.res.statusCode = 303; ctx.res.setHeader('Location', ctx.url(to)); ctx.res.end(); };
   ctx.flash = (type, msg) => auth.flash(ctx, type, msg);
   ctx.back = (fallback) => { const r = ctx.req.headers.referer; let to = fallback || '/'; try { if (r) { const u = new URL(r); to = u.pathname + u.search; } } catch (e) { /* */ } return ctx.redirect(to); };
   if (ctx.method === 'POST' && ctx.path !== '/masuk') {
@@ -149,11 +149,11 @@ function onError(ctx, e) {
   try {
     if (ctx.user && ctx.session) return ctx.html(page(ctx, status === 404 ? 'Tidak ditemukan' : status === 403 ? 'Akses ditolak' : 'Terjadi kesalahan', body), status);
   } catch (e2) { /* */ }
-  ctx.res.statusCode = status; ctx.res.setHeader('Content-Type', 'text/html; charset=utf-8'); ctx.res.end(`<!doctype html><meta charset="utf-8"><p>${esc(text)}</p><p><a href="/">Beranda</a></p>`);
+  ctx.res.statusCode = status; ctx.res.setHeader('Content-Type', 'text/html; charset=utf-8'); ctx.res.end(`<!doctype html><meta charset="utf-8"><p>${esc(text)}</p><p><a href="${esc(ctx.url('/'))}">Beranda</a></p>`);
 }
 
 for (const f of ['auth', 'beranda', 'aset', 'transaksi', 'inventarisasi', 'penghapusan', 'pemanfaatan', 'penyusutan', 'laporan', 'akuntansi', 'admin']) require('./routes/' + f)(router);
 router.get('/kesehatan', async ctx => { await db.one('SELECT 1'); ctx.send(JSON.stringify({ ok: true, driver: db.driver() }), 'application/json'); });
 
-const handler = createHandler(router, { before, staticDir: path.join(config.root, 'public'), onError });
+const handler = createHandler(router, { before, staticDir: path.join(config.root, 'public'), onError, basePath: config.basePath });
 module.exports = { handler, router, page, reportPage };

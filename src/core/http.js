@@ -69,15 +69,31 @@ function parseMultipart(buf, boundary) {
   return { fields, files };
 }
 
-function createHandler(router, { before, staticDir, onError }) {
+function createHandler(router, { before, staticDir, onError, basePath = '' }) {
+  const bp = String(basePath || '').replace(/\/+$/, '');
+  const prefixUrl = p => {
+    if (!bp || !p || typeof p !== 'string' || !p.startsWith('/') || p.startsWith('//')) return p;
+    if (p === bp || p.startsWith(bp + '/')) return p;
+    return bp + p;
+  };
+  const rewriteHtml = s => {
+    const str = String(s);
+    if (!bp) return str;
+    return str.replace(/\b(href|action|src)="(\/[^"]*)"/g, (m, attr, val) => {
+      if (val.startsWith('//') || val === bp || val.startsWith(bp + '/')) return m;
+      return `${attr}="${bp}${val}"`;
+    });
+  };
   return async (req, res) => {
     const url = new URL(req.url, 'http://x');
+    let reqPath = url.pathname;
+    if (bp && (reqPath === bp || reqPath.startsWith(bp + '/'))) reqPath = reqPath.slice(bp.length) || '/';
     const ctx = {
-      req, res, method: req.method, path: url.pathname, query: parseQuery(url.searchParams), params: {}, body: {}, files: [],
+      req, res, method: req.method, path: reqPath, basePath: bp, url: prefixUrl, query: parseQuery(url.searchParams), params: {}, body: {}, files: [],
       cookies: parseCookies(req.headers.cookie), headers: {}, status: 200, ip: (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(),
     };
     ctx.setCookie = (name, value, o = {}) => {
-      const parts = [`${name}=${encodeURIComponent(value)}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
+      const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${bp || '/'}`, 'HttpOnly', 'SameSite=Lax'];
       if (o.maxAge !== undefined) parts.push('Max-Age=' + o.maxAge);
       if (o.secure) parts.push('Secure');
       const prev = res.getHeader('Set-Cookie') || []; res.setHeader('Set-Cookie', prev.concat(parts.join('; ')));
@@ -93,8 +109,8 @@ function createHandler(router, { before, staticDir, onError }) {
       if (type.startsWith('text/html')) res.setHeader('Cache-Control', 'no-store');
       res.end(body);
     };
-    ctx.html = (s, status) => ctx.send(String(s), 'text/html; charset=utf-8', status);
-    ctx.redirect = (to) => { ctx._responded = true; res.statusCode = 303; res.setHeader('Location', to); res.end(); };
+    ctx.html = (s, status) => ctx.send(rewriteHtml(s), 'text/html; charset=utf-8', status);
+    ctx.redirect = (to) => { ctx._responded = true; res.statusCode = 303; res.setHeader('Location', prefixUrl(to)); res.end(); };
     ctx.download = (filename, body, type) => {
       res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/[^\w.\- ]/g, '_')}"`);
       ctx.send(body, type);

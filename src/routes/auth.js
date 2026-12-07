@@ -48,7 +48,7 @@ module.exports = (r) => {
     await audit.log(null, ctx.who(), 'keluar', 'pengguna', ctx.user.id, 'Keluar dari aplikasi', null, null);
     await db.query('DELETE FROM sesi WHERE id = $1', [ctx.sessionId]);
     ctx.setCookie('sid', '', { maxAge: 0 });
-    ctx.res.statusCode = 303; ctx.res.setHeader('Location', '/masuk'); ctx.res.end();
+    ctx.res.statusCode = 303; ctx.res.setHeader('Location', ctx.url('/masuk')); ctx.res.end();
   });
   r.get('/sandi', async ctx => {
     const u = ctx.user;
